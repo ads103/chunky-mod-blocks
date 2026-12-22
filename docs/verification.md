@@ -40,8 +40,8 @@ structure void, moving piston, lava, water, pitcher crop). 50,899 quads compared
 The not comparable ones are not a result, they are what this check cannot say anything about:
 
 * 21,391 references use a model with a parent that the game's own loader refuses: 26 model files have an element rotation other
-  than 0, ±22.5 or ±45 degrees ("Invalid rotation 7.5 found, only -45/-22.5/0/22.5/45 allowed"; Handcrafted benches and similar)
-  and one has a `from` outside the allowed range. (1,050 more references name such a model directly; they are left out of the
+  than 0, ±22.5 or ±45 degrees ("Invalid rotation 7.5 found, only -45/-22.5/0/22.5/45 allowed")
+  and one has a `from` outside the allowed range; all 27 files are from the mod Handcrafted. (1,050 more references name such a model directly; they are left out of the
   378,568.) In the game these would be missing-model cubes, unless another mod lifts the limit (not checked). The plugin draws them
   as given.
 * 26,829 references need code of the mod to make their geometry: `fusion:model` (connected textures) 19,646, `amendments:wall_lantern`

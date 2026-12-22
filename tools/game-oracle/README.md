@@ -83,7 +83,7 @@ Not covered:
   45 (or the negative values), or a `from`/`to` outside -16..32, is refused by the game. A reference to such a
   model is skipped in the dump, a model that has it as a parent is marked as above. The plugin accepts such models
   and rotates by the given angle, so these are the models where plugin and game are known to differ. In the
-  ATM10 pack that is 26 model files with a rotation (Handcrafted) and one with a `from`: 1,050 model references
+  ATM10 pack that is 26 model files with a rotation and one with a `from`, all from the mod Handcrafted: 1,050 model references
   are skipped (379,618 distinct references in all) and 21,391 more are marked.
 
 ## Files

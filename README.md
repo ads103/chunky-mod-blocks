@@ -117,7 +117,7 @@ The vanilla textures and models that mod models refer to come from the Minecraft
 * Entities (mobs, items in frames, mod entities) are not part of this plugin.
 * Element rotations by angles other than 0, ±22.5 and ±45 degrees: the model loader of NeoForge 21.1.268 refuses
   them (the game's own code, run by `tools/game-oracle`, says "only -45/-22.5/0/22.5/45 allowed"), but about
-  1,000 model references in the test pack use them (Handcrafted benches and others), so they can only work in
+  1,000 model references in the test pack use them (all from the mod Handcrafted), so they can only work in
   the game if another mod lifts that limit (not checked). The plugin rotates by the given angle. Those models
   are not compared with the game.
 
