@@ -1,0 +1,7 @@
+{
+ "parent": "golden:block/stairs_like",
+ "textures": {
+  "all": "golden:block/b",
+  "side": "golden:block/a"
+ }
+}

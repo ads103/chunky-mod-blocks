@@ -1,0 +1,75 @@
+{
+ "elements": [
+  {
+   "faces": {
+    "down": {
+     "rotation": 90,
+     "texture": "#all",
+     "uv": [
+      0,
+      0,
+      8,
+      16
+     ]
+    },
+    "east": {
+     "rotation": 270,
+     "texture": "#all",
+     "uv": [
+      0,
+      4,
+      16,
+      12
+     ]
+    },
+    "north": {
+     "rotation": 270,
+     "texture": "#all",
+     "uv": [
+      0,
+      0,
+      16,
+      8
+     ]
+    },
+    "south": {
+     "rotation": 90,
+     "texture": "#all"
+    },
+    "up": {
+     "rotation": 180,
+     "texture": "#all",
+     "uv": [
+      4,
+      2,
+      12,
+      10
+     ]
+    },
+    "west": {
+     "rotation": 180,
+     "texture": "#all",
+     "uv": [
+      8,
+      0,
+      16,
+      16
+     ]
+    }
+   },
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    16,
+    16,
+    16
+   ]
+  }
+ ],
+ "textures": {
+  "all": "golden:block/a"
+ }
+}

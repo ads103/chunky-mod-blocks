@@ -1,0 +1,42 @@
+{
+ "elements": [
+  {
+   "faces": {
+    "down": {
+     "texture": "all"
+    },
+    "east": {
+     "texture": "first"
+    },
+    "north": {
+     "texture": "third"
+    },
+    "south": {
+     "texture": "#all"
+    },
+    "up": {
+     "texture": "#first"
+    },
+    "west": {
+     "texture": "#second"
+    }
+   },
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    16,
+    8,
+    16
+   ]
+  }
+ ],
+ "textures": {
+  "all": "golden:block/a",
+  "first": "#second",
+  "second": "#third",
+  "third": "golden:block/b"
+ }
+}

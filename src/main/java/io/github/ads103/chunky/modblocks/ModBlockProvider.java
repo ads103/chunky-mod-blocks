@@ -1,0 +1,127 @@
+/*
+ * Copyright (c) 2026 Chunky contributors
+ *
+ * This file is part of Chunky.
+ *
+ * Chunky is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Chunky is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License
+ * along with Chunky.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package io.github.ads103.chunky.modblocks;
+
+import se.llbit.chunky.block.Block;
+import se.llbit.chunky.block.BlockProvider;
+import se.llbit.chunky.block.BlockSpec;
+import se.llbit.log.Log;
+import se.llbit.nbt.NamedTag;
+import se.llbit.nbt.Tag;
+
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Provides the blocks of mods, drawn with the block state files and models of the mod.
+ *
+ * <p>Blocks of the {@code minecraft} namespace are left to the other providers, and so are blocks
+ * of namespaces that no mod source provides (those are drawn as unknown blocks).
+ */
+public class ModBlockProvider implements BlockProvider {
+  private final ModContext context;
+  private final boolean includeMinecraft;
+
+  public ModBlockProvider(ModContext context) {
+    this(context, false);
+  }
+
+  /**
+   * @param context          Decides which mods are used. May be null if {@link ModAssets} is
+   *                         configured by hand.
+   * @param includeMinecraft Also draw the blocks of the game with their models, instead of leaving
+   *                         them to the other providers. This is for testing the model loading
+   *                         against the blocks that Chunky has built in.
+   */
+  public ModBlockProvider(ModContext context, boolean includeMinecraft) {
+    this.context = context;
+    this.includeMinecraft = includeMinecraft;
+  }
+
+  @Override
+  public Block getBlockByTag(String name, Tag tag) {
+    int colon = name.indexOf(':');
+    if (colon <= 0) {
+      return null;
+    }
+    String namespace = name.substring(0, colon);
+    if (namespace.equals(ResourceLocation.DEFAULT_NAMESPACE) && !includeMinecraft) {
+      // Most blocks are these, so leave them to the other providers before doing anything else.
+      return null;
+    }
+    if (context != null) {
+      context.sync();
+    }
+    if (!namespace.equals(ResourceLocation.DEFAULT_NAMESPACE) && !ModAssets.hasNamespace(namespace)) {
+      if (context != null) {
+        context.noteUnknownNamespace(namespace);
+      }
+      return null;
+    }
+
+    ModBlockStates.Definition definition = ModBlockStates.get(ResourceLocation.parse(name));
+    if (definition == null || definition.isEmpty()) {
+      return null;
+    }
+
+    Map<String, String> properties = readProperties(tag);
+    List<ModBlockStates.ModelRef> models = definition.select(properties);
+
+    ModBaker.Baked baked = new ModBaker.Baked();
+    for (ModBlockStates.ModelRef model : models) {
+      try {
+        baked.addAll(ModBaker.bake(name, model));
+      } catch (RuntimeException e) {
+        Log.warn("Could not load model " + model.model + " of block " + name, e);
+      }
+    }
+    if (baked.approximated) {
+      ModModels.warnOnce("Block " + name + " is only approximated by a cube");
+      if (context != null) {
+        context.noteApproximated(name);
+      }
+    }
+
+    StringBuilder description = new StringBuilder();
+    for (Map.Entry<String, String> property : properties.entrySet()) {
+      if (description.length() > 0) {
+        description.append(", ");
+      }
+      description.append(property.getKey()).append("=").append(property.getValue());
+    }
+    // Every block state gets its own block because blocks can be changed afterwards (waterlogging).
+    return new ModBlock(name, baked, description.toString());
+  }
+
+  private static Map<String, String> readProperties(Tag tag) {
+    Map<String, String> properties = new LinkedHashMap<>();
+    for (NamedTag property : BlockSpec.getPropertiesTag(tag).asCompound()) {
+      properties.put(property.name, property.tag.stringValue(""));
+    }
+    return properties;
+  }
+
+  @Override
+  public Collection<String> getSupportedBlocks() {
+    // The blocks of mods are not known in advance.
+    return Collections.emptyList();
+  }
+}

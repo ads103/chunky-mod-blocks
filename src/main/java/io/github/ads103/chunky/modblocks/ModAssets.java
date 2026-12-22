@@ -1,0 +1,519 @@
+/*
+ * Copyright (c) 2026 Chunky contributors
+ *
+ * This file is part of Chunky.
+ *
+ * Chunky is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Chunky is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License
+ * along with Chunky.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package io.github.ads103.chunky.modblocks;
+
+import se.llbit.chunky.resources.LayeredResourcePacks;
+import se.llbit.chunky.resources.MinecraftFinder;
+import se.llbit.log.Log;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Finds the assets (blockstates, models and textures) of mods. Mods are Minecraft mod jars (or
+ * directories laid out like a resource pack) and are not loaded like resource packs because a mod
+ * pack has hundreds of them: they are indexed by namespace and only the jars that provide a
+ * namespace that is actually used by the world are read.
+ *
+ * <p>Which sources are used is decided by {@link ModContext}, which calls {@link #configure} when
+ * the settings, the loaded world or the enabled resource packs change.
+ *
+ * <p>Look-up order for a resource: the resource packs that are enabled in Chunky (so that a pack can
+ * re-texture a mod), then the mod sources that provide the namespace (the source with the most
+ * files in the namespace first, so that the mod owning the namespace wins over its addons), then
+ * for the {@code minecraft} namespace the Minecraft jar.
+ */
+public final class ModAssets {
+  private static final Object LOCK = new Object();
+
+  /** The mod jars, directories of jars and resource-pack-like directories that are used. */
+  private static volatile List<File> configuredRoots = Collections.emptyList();
+  /**
+   * The resource packs that are enabled in Chunky. This is a private copy of the list because the
+   * file systems of the packs are shared with Chunky, so it must never be closed here.
+   */
+  private static volatile LayeredResourcePacks packs = null;
+  private static volatile boolean packsBroken = false;
+  private static volatile Index index = null;
+  private static volatile Source vanilla = null;
+  private static volatile File vanillaFile = null;
+
+  private ModAssets() {
+  }
+
+  /**
+   * Set where mod assets come from and forget everything that was loaded from the old sources.
+   *
+   * @param roots         Mod jars, directories of mod jars or resource-pack-like directories
+   * @param resourcePacks The resource packs that are enabled in Chunky, in search order (the first
+   *                      pack that has a resource wins)
+   */
+  public static void configure(List<File> roots, List<File> resourcePacks) {
+    LayeredResourcePacks layered = new LayeredResourcePacks();
+    for (File pack : resourcePacks) {
+      try {
+        layered.addResourcePack(pack);
+      } catch (IOException | RuntimeException e) {
+        Log.warnf("Could not open resource pack %s: %s", pack, e.getMessage());
+      }
+    }
+    synchronized (LOCK) {
+      configuredRoots = Collections.unmodifiableList(new ArrayList<>(roots));
+      packs = layered;
+      packsBroken = false;
+    }
+    reset();
+  }
+
+  /**
+   * @return True if reading from a resource pack failed because its file system was closed by
+   * someone else, so the packs have to be opened again.
+   */
+  static boolean packsNeedReopening() {
+    return packsBroken;
+  }
+
+  /**
+   * Find the mods that belong to a world in the folder of the game: if the world is in
+   * <code>&lt;game dir&gt;/saves/&lt;world&gt;</code>, the mods are in <code>&lt;game dir&gt;/mods</code>.
+   * Assets that other mods generate when the game starts are included too.
+   *
+   * @return The sources that were found. Empty if the world is not in a saves directory.
+   */
+  public static List<File> detectRoots(File worldDirectory) {
+    File saves = worldDirectory.getAbsoluteFile().getParentFile();
+    if (saves == null || !saves.getName().equals("saves")) {
+      return Collections.emptyList();
+    }
+    File gameDirectory = saves.getParentFile();
+    if (gameDirectory == null) {
+      return Collections.emptyList();
+    }
+    List<File> roots = new ArrayList<>();
+    File mods = new File(gameDirectory, "mods");
+    if (mods.isDirectory()) {
+      roots.add(mods);
+    }
+    // KubeJS (and similar) keep custom assets in a directory laid out like a resource pack.
+    File kubeJs = new File(gameDirectory, "kubejs");
+    if (new File(kubeJs, "assets").isDirectory()) {
+      roots.add(kubeJs);
+    }
+    // Mods that make models and textures while the game starts (Moonlight Lib: Supplementaries,
+    // Amendments, ...) keep them in generated resource packs that the game loads from here.
+    File[] generated = new File(gameDirectory, "dynamic-resource-pack-cache").listFiles(
+      f -> f.isDirectory() && new File(f, "assets").isDirectory());
+    if (generated != null) {
+      Arrays.sort(generated, Comparator.comparing(File::getName));
+      roots.addAll(Arrays.asList(generated));
+    }
+    return roots;
+  }
+
+  /**
+   * Forget everything that was indexed and cached. Called when the resource packs are reloaded.
+   */
+  public static void reset() {
+    synchronized (LOCK) {
+      index = null;
+      vanilla = null;
+      vanillaFile = null;
+    }
+    ZipPool.closeAll();
+    ModTextures.reset();
+    ModModels.reset();
+    ModBlockStates.reset();
+    ModBaker.reset();
+  }
+
+  /**
+   * @return True if the given namespace is provided by one of the mod sources.
+   */
+  public static boolean hasNamespace(String namespace) {
+    return index().sourcesFor(namespace).size() > 0;
+  }
+
+  /**
+   * @return The number of mod jars and directories that are searched
+   */
+  public static int sourceCount() {
+    return index().sourceCount;
+  }
+
+  /**
+   * @return The namespaces that are provided by the configured mod sources
+   */
+  public static Set<String> namespaces() {
+    return Collections.unmodifiableSet(index().byNamespace.keySet());
+  }
+
+  /**
+   * Read a resource.
+   *
+   * @param path Path of the resource, for example {@code assets/ae2/blockstates/controller.json}
+   * @return The bytes of the resource or null if it does not exist
+   */
+  public static byte[] read(String path) {
+    if (!isSafe(path)) {
+      Log.warnf("Ignoring suspicious resource path: %s", path);
+      return null;
+    }
+
+    byte[] data = readFromResourcePacks(path);
+    if (data != null) {
+      return data;
+    }
+
+    String namespace = namespaceOf(path);
+    if (namespace == null) {
+      return null;
+    }
+    for (Source source : index().sourcesFor(namespace)) {
+      data = source.read(path);
+      if (data != null) {
+        return data;
+      }
+    }
+
+    if (namespace.equals(ResourceLocation.DEFAULT_NAMESPACE)) {
+      // Models and block states of Minecraft are needed to resolve the parents of mod models even
+      // if the default textures are disabled.
+      Source vanilla = vanillaSource();
+      if (vanilla != null) {
+        return vanilla.read(path);
+      }
+    }
+    return null;
+  }
+
+  static boolean isSafe(String path) {
+    return !path.isEmpty()
+      && !path.startsWith("/")
+      && path.indexOf('\\') < 0
+      && path.indexOf('\0') < 0
+      && !path.equals("..")
+      && !path.startsWith("../")
+      && !path.endsWith("/..")
+      && !path.contains("/../");
+  }
+
+  private static String namespaceOf(String path) {
+    if (!path.startsWith("assets/")) {
+      return null;
+    }
+    int slash = path.indexOf('/', 7);
+    return slash > 7 ? path.substring(7, slash) : null;
+  }
+
+  private static byte[] readFromResourcePacks(String path) {
+    LayeredResourcePacks current = packs;
+    if (current == null) {
+      return null;
+    }
+    try {
+      Optional<InputStream> in = current.getInputStream(path);
+      if (in.isPresent()) {
+        try (InputStream stream = in.get()) {
+          return stream.readAllBytes();
+        }
+      }
+    } catch (IOException e) {
+      // not found in the packs
+    } catch (RuntimeException e) {
+      // Chunky closes the file system of a pack when the packs are reloaded (the file systems are
+      // shared). ClosedFileSystemException is not an IOException.
+      packsBroken = true;
+    }
+    return null;
+  }
+
+  private static Source vanillaSource() {
+    File jar = MinecraftFinder.getMinecraftJar();
+    if (jar == null) {
+      return null;
+    }
+    synchronized (LOCK) {
+      if (vanilla == null || !jar.equals(vanillaFile)) {
+        vanillaFile = jar;
+        vanilla = new JarSource(jar);
+      }
+      return vanilla;
+    }
+  }
+
+  private static Index index() {
+    Index current = index;
+    if (current != null) {
+      return current;
+    }
+    synchronized (LOCK) {
+      if (index == null) {
+        index = buildIndex();
+      }
+      return index;
+    }
+  }
+
+  private static Index buildIndex() {
+    long start = System.nanoTime();
+    Set<File> roots = new LinkedHashSet<>(configuredRoots);
+
+    List<Source> sources = new ArrayList<>();
+    for (File root : roots) {
+      sources.addAll(expand(root));
+    }
+
+    // Scanning a jar means reading its directory, so use all cores for that.
+    Map<Source, Map<String, Integer>> scans = new HashMap<>();
+    List<Map<String, Integer>> results = new ArrayList<>(Collections.nCopies(sources.size(), null));
+    java.util.stream.IntStream.range(0, sources.size()).parallel()
+      .forEach(i -> results.set(i, sources.get(i).scan()));
+    for (int i = 0; i < sources.size(); i++) {
+      scans.put(sources.get(i), results.get(i));
+    }
+
+    // namespace -> sources, the source with the most files in a namespace first.
+    Map<String, List<Source>> byNamespace = new LinkedHashMap<>();
+    for (Source source : sources) {
+      for (String namespace : scans.get(source).keySet()) {
+        byNamespace.computeIfAbsent(namespace, k -> new ArrayList<>()).add(source);
+      }
+    }
+    for (Map.Entry<String, List<Source>> entry : byNamespace.entrySet()) {
+      String namespace = entry.getKey();
+      entry.getValue().sort(Comparator.comparingInt(
+        (Source s) -> -scans.get(s).getOrDefault(namespace, 0)));
+    }
+
+    Log.infof("Indexed %d mod asset sources with %d namespaces in %d ms", sources.size(),
+      byNamespace.size(), (System.nanoTime() - start) / 1_000_000);
+    return new Index(byNamespace, sources.size());
+  }
+
+  /**
+   * Expand a configured file into sources: a jar or zip is one source, a directory with an
+   * {@code assets} directory is one source, any other directory is searched for jars.
+   */
+  static List<Source> expand(File root) {
+    if (root.isFile()) {
+      String name = root.getName().toLowerCase();
+      if (name.endsWith(".jar") || name.endsWith(".zip")) {
+        return Collections.singletonList(new JarSource(root));
+      }
+      return Collections.emptyList();
+    }
+    if (root.isDirectory()) {
+      if (new File(root, "assets").isDirectory()) {
+        return Collections.singletonList(new DirSource(root.toPath()));
+      }
+      File[] jars = root.listFiles(
+        f -> f.isFile() && f.getName().toLowerCase().endsWith(".jar"));
+      if (jars == null) {
+        return Collections.emptyList();
+      }
+      Arrays.sort(jars, Comparator.comparing(File::getName));
+      List<Source> sources = new ArrayList<>(jars.length);
+      for (File jar : jars) {
+        sources.add(new JarSource(jar));
+      }
+      return sources;
+    }
+    Log.warnf("Mod assets path does not exist: %s", root);
+    return Collections.emptyList();
+  }
+
+  private static final class Index {
+    final Map<String, List<Source>> byNamespace;
+    final int sourceCount;
+
+    Index(Map<String, List<Source>> byNamespace, int sourceCount) {
+      this.byNamespace = byNamespace;
+      this.sourceCount = sourceCount;
+    }
+
+    List<Source> sourcesFor(String namespace) {
+      return byNamespace.getOrDefault(namespace, Collections.emptyList());
+    }
+  }
+
+  /** A place resources can be read from. */
+  abstract static class Source {
+    /** @return The number of files per namespace in this source. */
+    abstract Map<String, Integer> scan();
+
+    /** @return The bytes of the resource or null if the source does not have it. */
+    abstract byte[] read(String path);
+  }
+
+  /** A mod jar or zip file. */
+  static final class JarSource extends Source {
+    private final File file;
+
+    JarSource(File file) {
+      this.file = file;
+    }
+
+    @Override
+    Map<String, Integer> scan() {
+      Map<String, Integer> counts = new HashMap<>();
+      try (ZipFile zip = new ZipFile(file)) {
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+          ZipEntry entry = entries.nextElement();
+          String name = entry.getName();
+          if (entry.isDirectory() || !name.startsWith("assets/")) {
+            continue;
+          }
+          int slash = name.indexOf('/', 7);
+          if (slash > 7) {
+            counts.merge(name.substring(7, slash), 1, Integer::sum);
+          }
+        }
+      } catch (IOException | RuntimeException e) {
+        Log.warnf("Could not read %s: %s", file, e.getMessage());
+      }
+      return counts;
+    }
+
+    @Override
+    byte[] read(String path) {
+      try {
+        return ZipPool.read(file, path);
+      } catch (IOException | RuntimeException e) {
+        Log.warnf("Could not read %s from %s: %s", path, file, e.getMessage());
+        return null;
+      }
+    }
+
+    @Override
+    public String toString() {
+      return file.toString();
+    }
+  }
+
+  /** A directory laid out like a resource pack. */
+  static final class DirSource extends Source {
+    private final Path root;
+
+    DirSource(Path root) {
+      this.root = root.toAbsolutePath().normalize();
+    }
+
+    @Override
+    Map<String, Integer> scan() {
+      Map<String, Integer> counts = new HashMap<>();
+      Path assets = root.resolve("assets");
+      try (java.util.stream.Stream<Path> namespaces = Files.list(assets)) {
+        namespaces.filter(Files::isDirectory).forEach(namespace -> {
+          try (java.util.stream.Stream<Path> files = Files.walk(namespace)) {
+            counts.put(namespace.getFileName().toString(),
+              (int) files.filter(Files::isRegularFile).count());
+          } catch (IOException e) {
+            // ignore this namespace
+          }
+        });
+      } catch (IOException e) {
+        Log.warnf("Could not read %s: %s", assets, e.getMessage());
+      }
+      return counts;
+    }
+
+    @Override
+    byte[] read(String path) {
+      Path file = root.resolve(path).normalize();
+      if (!file.startsWith(root) || !Files.isRegularFile(file)) {
+        return null;
+      }
+      try {
+        return Files.readAllBytes(file);
+      } catch (IOException e) {
+        return null;
+      }
+    }
+
+    @Override
+    public String toString() {
+      return root.toString();
+    }
+  }
+
+  /**
+   * Keeps a limited number of jars open. A modpack has hundreds of jars, which can be more than the
+   * number of files a process may open.
+   */
+  private static final class ZipPool {
+    private static final int MAX_OPEN = 48;
+    private static final Map<File, ZipFile> open = new LinkedHashMap<File, ZipFile>(16, 0.75f, true) {
+      @Override
+      protected boolean removeEldestEntry(Map.Entry<File, ZipFile> eldest) {
+        if (size() > MAX_OPEN) {
+          try {
+            eldest.getValue().close();
+          } catch (IOException e) {
+            // ignore
+          }
+          return true;
+        }
+        return false;
+      }
+    };
+
+    static synchronized byte[] read(File file, String path) throws IOException {
+      ZipFile zip = open.get(file);
+      if (zip == null) {
+        zip = new ZipFile(file);
+        open.put(file, zip);
+      }
+      ZipEntry entry = zip.getEntry(path);
+      if (entry == null || entry.isDirectory()) {
+        return null;
+      }
+      try (InputStream in = zip.getInputStream(entry)) {
+        return in.readAllBytes();
+      }
+    }
+
+    static synchronized void closeAll() {
+      for (ZipFile zip : open.values()) {
+        try {
+          zip.close();
+        } catch (IOException e) {
+          // ignore
+        }
+      }
+      open.clear();
+    }
+  }
+}

@@ -1,0 +1,8 @@
+.gradle/
+build/
+*.class
+.idea/
+*.iml
+out/
+logs/
+tools/game-oracle/classes/

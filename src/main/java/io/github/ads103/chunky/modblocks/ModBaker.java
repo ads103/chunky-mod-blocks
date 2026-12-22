@@ -1,0 +1,595 @@
+/*
+ * Copyright (c) 2026 Chunky contributors
+ *
+ * This file is part of Chunky.
+ *
+ * Chunky is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Chunky is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License
+ * along with Chunky.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package io.github.ads103.chunky.modblocks;
+
+import se.llbit.chunky.model.QuadModel;
+import se.llbit.chunky.model.Tint;
+import se.llbit.chunky.resources.Texture;
+import se.llbit.math.Quad;
+import se.llbit.math.Vector3;
+import se.llbit.math.Vector4;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Turns models into the quads Chunky renders. This follows the model baking of the game so the
+ * geometry and the texture mapping of blocks match.
+ */
+public final class ModBaker {
+
+  /** The quads of one or more models. */
+  public static final class Baked {
+    public final List<Quad> quads = new ArrayList<>();
+    public final List<Texture> textures = new ArrayList<>();
+    public final List<Tint> tints = new ArrayList<>();
+    /** True if the models contain a full cube without transparency (the block hides what is behind it). */
+    public boolean fullOpaqueCube = false;
+    /** True if the models could not be drawn exactly and a cube was drawn instead. */
+    public boolean approximated = false;
+    /** What is wrong with the model, to be logged after the name of the block, or null. */
+    private String problem = null;
+
+    public void addAll(Baked other) {
+      quads.addAll(other.quads);
+      textures.addAll(other.textures);
+      tints.addAll(other.tints);
+      fullOpaqueCube |= other.fullOpaqueCube;
+      approximated |= other.approximated;
+    }
+  }
+
+  private static final Map<String, Baked> cache = new ConcurrentHashMap<>();
+  /**
+   * Quads that were baked before. Mods repeat the same few shapes (cubes, slabs, stairs, ...) in
+   * thousands of models that only differ in their textures, so nearly all quads (97% in a pack of
+   * 494 mods) are equal to a quad of another model. A quad is never changed after it was baked, so
+   * models can share them. This takes the memory that a big pack needs from 4.7 GB to 1.3 GB.
+   */
+  private static final Map<QuadKey, Quad> quads = new ConcurrentHashMap<>();
+
+  private ModBaker() {
+  }
+
+  public static void reset() {
+    cache.clear();
+    quads.clear();
+  }
+
+  /** The values that make a quad (the baker only makes single sided quads), for finding equal ones. */
+  private static final class QuadKey {
+    private final double[] values;
+
+    QuadKey(Quad quad) {
+      values = new double[] {quad.o.x, quad.o.y, quad.o.z, quad.xv.x, quad.xv.y, quad.xv.z,
+        quad.yv.x, quad.yv.y, quad.yv.z, quad.uv.x, quad.uv.y, quad.uv.z, quad.uv.w};
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof QuadKey && Arrays.equals(values, ((QuadKey) other).values);
+    }
+
+    @Override
+    public int hashCode() {
+      return Arrays.hashCode(values);
+    }
+  }
+
+  private static Quad shared(Quad quad) {
+    Quad previous = quads.putIfAbsent(new QuadKey(quad), quad);
+    return previous != null ? previous : quad;
+  }
+
+  /**
+   * Bake the model of a block state.
+   *
+   * @param blockName Name of the block (used to decide which blocks are biome tinted)
+   * @param ref       Model with rotation
+   */
+  public static Baked bake(String blockName, ModBlockStates.ModelRef ref) {
+    // The name of the block only matters for the guess of the tint, so blocks with the same guess
+    // (nearly all of them) share the baked model instead of baking it again for each block.
+    String tintHint = tintHint(blockName);
+    String key = ref + "|" + tintHint;
+    Baked baked = cache.get(key);
+    if (baked == null) {
+      baked = doBake(tintHint, ref);
+      Baked previous = cache.putIfAbsent(key, baked);
+      if (previous != null) {
+        baked = previous;
+      }
+    }
+    if (baked.problem != null) {
+      // Each block that uses the model is named once, as before the models were shared.
+      ModModels.warnOnce("Block " + blockName + baked.problem);
+    }
+    return baked;
+  }
+
+  private static Baked doBake(String tintHint, ModBlockStates.ModelRef ref) {
+    Baked baked = new Baked();
+    ModelData model = ModModels.get(ref.model);
+    if (model == null) {
+      baked.problem = ": model " + ref.model + " not found";
+      baked.approximated = true;
+      addCube(baked, ModTextures.MISSING);
+      return baked;
+    }
+    bakeModel(baked, model, tintHint, ref);
+    if (baked.quads.isEmpty() && !model.empty && !model.hasGeometry()) {
+      if (model.unsupportedLoader == null && !model.builtinEntity && model.textures.isEmpty()) {
+        // No elements and not even a particle texture (the model of air is just {}): the game
+        // draws nothing for this block, so neither do we.
+        return baked;
+      }
+      // There is nothing to draw: the model is made by code (chests, signs, ...) or by a loader
+      // from another mod. Show a cube with the texture of the block so it does not vanish.
+      Texture particle = particleTexture(model);
+      if (model.unsupportedLoader != null) {
+        baked.problem = ": model loader " + model.unsupportedLoader
+          + " is not supported, drawing a cube instead";
+      } else if (model.builtinEntity) {
+        baked.problem = " is drawn by the game's code, drawing a cube instead";
+      } else {
+        baked.problem = ": model " + ref.model + " has no geometry";
+      }
+      baked.approximated = true;
+      addCube(baked, particle);
+    }
+    return baked;
+  }
+
+  private static Texture particleTexture(ModelData model) {
+    String particle = model.resolveTexture("#particle");
+    if (particle == null || particle.isEmpty()) {
+      return ModTextures.MISSING;
+    }
+    return ModTextures.get(ResourceLocation.parse(particle));
+  }
+
+  private static void addCube(Baked baked, Texture texture) {
+    for (Quad quad : QuadModel.FULL_BLOCK_QUADS) {
+      baked.quads.add(quad);
+      baked.textures.add(texture);
+      baked.tints.add(Tint.NONE);
+    }
+    baked.fullOpaqueCube = ModTextures.isOpaque(texture);
+  }
+
+  private static void bakeModel(Baked baked, ModelData model, String tintHint,
+      ModBlockStates.ModelRef ref) {
+    for (ModelData.Element element : model.elements) {
+      bakeElement(baked, model, element, tintHint, ref);
+    }
+    for (ModelData child : model.children) {
+      bakeModel(baked, child, tintHint, ref);
+    }
+  }
+
+  private static void bakeElement(Baked baked, ModelData model, ModelData.Element element,
+      String tintHint, ModBlockStates.ModelRef ref) {
+    int faces = 0;
+    boolean opaqueFaces = true;
+    for (ModelData.Direction direction : ModelData.Direction.values()) {
+      ModelData.Face face = element.faces[direction.ordinal()];
+      if (face == null) {
+        continue;
+      }
+      String textureName = model.resolveTexture(face.texture);
+      Texture texture;
+      if (textureName == null || textureName.isEmpty()) {
+        ModModels.warnOnce("Model " + model.location + ": unresolved texture " + face.texture);
+        texture = ModTextures.MISSING;
+      } else {
+        texture = ModTextures.get(ResourceLocation.parse(textureName));
+      }
+
+      Quad quad = bakeFace(element, direction, face.uv, face.rotation, ref.x, ref.y, ref.uvlock);
+      if (quad == null) {
+        continue;
+      }
+      faces++;
+      opaqueFaces &= ModTextures.isOpaque(texture);
+
+      baked.quads.add(shared(quad));
+      baked.textures.add(texture);
+      baked.tints.add(tintFor(tintHint, textureName, face));
+    }
+    if (element.isFullCube() && faces == 6 && opaqueFaces) {
+      baked.fullOpaqueCube = true;
+    }
+  }
+
+  /**
+   * The part of the name of a block that decides how its tinted faces are guessed, see
+   * {@link #tintFor}: "leaves" if the name suggests foliage, "grass" if it suggests grass, else "".
+   */
+  private static String tintHint(String blockName) {
+    String name = blockName.toLowerCase();
+    if (name.contains("leaves") || name.contains("leaf") || name.contains("foliage")) {
+      return "leaves";
+    }
+    if (name.contains("grass") || name.contains("fern")) {
+      return "grass";
+    }
+    return "";
+  }
+
+  private static Tint tintFor(String tintHint, String textureName, ModelData.Face face) {
+    if (face.color != 0xFFFFFFFF && (face.color & 0xFFFFFF) != 0xFFFFFF) {
+      return new Tint(face.color | 0xFF000000);
+    }
+    if (face.tintIndex < 0) {
+      return Tint.NONE;
+    }
+    // The game asks the code of the block for the color of the tint. Chunky can't, so guess from
+    // the names of the block (as the hint) and of the texture.
+    String name = (tintHint + " " + textureName).toLowerCase();
+    if (name.contains("leaves") || name.contains("leaf") || name.contains("foliage")) {
+      return Tint.BIOME_FOLIAGE;
+    }
+    if (name.contains("grass") || name.contains("fern")) {
+      return Tint.BIOME_GRASS;
+    }
+    return Tint.NONE;
+  }
+
+  /**
+   * Create the quad for one face of an element.
+   *
+   * @param uv        Texture area (u0, v0, u1, v1) in pixels of a 16x16 texture or null for the default
+   * @param rotation  Rotation of the texture on the face in degrees
+   * @param xRotation Rotation of the model around the x axis in degrees
+   * @param yRotation Rotation of the model around the y axis in degrees
+   * @param uvLock    Keep the texture where it is when the model is rotated
+   * @return The quad, or null if the face has no area
+   */
+  static Quad bakeFace(ModelData.Element element, ModelData.Direction direction, double[] uv,
+      int rotation, int xRotation, int yRotation, boolean uvLock) {
+    double[] from = element.from;
+    double[] to = element.to;
+    if (uv == null) {
+      uv = defaultUv(direction, from, to);
+    }
+
+    // Corners in the order top left, bottom left, bottom right, top right as seen from outside.
+    double[][] corners = corners(direction, from, to);
+    for (double[] corner : corners) {
+      if (element.rotation != null) {
+        rotateElement(corner, element.rotation);
+      }
+      for (int i = 0; i < 3; i++) {
+        corner[i] /= 16;
+      }
+      rotateModel(corner, xRotation, yRotation);
+    }
+
+    // The corners of the texture area in the same order. A rotated texture moves the corners: the
+    // corner i of the face gets the corner i + rotation / 90 of the area.
+    double[] area = uv;
+    int faceTurns = rotation / 90;
+    if (uvLock) {
+      // The texture stays where it is when the model is rotated. This follows the game's own
+      // algorithm (FaceBakery.recomputeUVs), including the details that a pure rotation of the
+      // texture would not have, because models of mods are made to look right with that:
+      // - two opposite corners of the area are turned about the center of the texture by the angle
+      //   that the face turned, and the area is rebuilt from them so that it keeps the direction
+      //   (u0 < u1 or u0 > u1, v0 < v1 or v0 > v1) that it had,
+      // - the rotation of the face is added to the turn, but with the opposite sign. This happens
+      //   even if the model is not rotated, then a face with rotation 90 gets 270.
+      int turns = uvLockTurns(direction, xRotation, yRotation);
+      double[] first = turnAboutCenter(uv[0], uv[1], turns);
+      double[] second = turnAboutCenter(uv[2], uv[3], turns);
+      double u0;
+      double u1;
+      double v0;
+      double v1;
+      if (Math.signum(uv[2] - uv[0]) == Math.signum(second[0] - first[0])) {
+        u0 = first[0];
+        u1 = second[0];
+      } else {
+        u0 = second[0];
+        u1 = first[0];
+      }
+      if (Math.signum(uv[3] - uv[1]) == Math.signum(second[1] - first[1])) {
+        v0 = first[1];
+        v1 = second[1];
+      } else {
+        v0 = second[1];
+        v1 = first[1];
+      }
+      area = new double[] {u0, v0, u1, v1};
+      faceTurns = -(faceTurns + turns);
+    }
+    double[][] areaCorners = {{area[0], area[1]}, {area[0], area[3]}, {area[2], area[3]}, {area[2], area[1]}};
+    int shift = Math.floorMod(faceTurns, 4);
+    double[][] texture = new double[4][];
+    for (int corner = 0; corner < 4; corner++) {
+      texture[corner] = areaCorners[(corner + shift) % 4].clone();
+    }
+
+    // The quad starts at the first corner, its x axis runs along the edge on which only u changes
+    // and its y axis along the edge on which only v changes. With an odd number of quarter turns
+    // these are the other two edges. (The turns decide this, not the values: a texture area can be
+    // flat, mods use that for faces that should show one line of pixels.)
+    int xCorner = shift % 2 == 0 ? 3 : 1;
+    int yCorner = shift % 2 == 0 ? 1 : 3;
+
+    Vector3 origin = position(corners[0]);
+    Vector3 du = new Vector3();
+    du.sub(position(corners[xCorner]), origin);
+    Vector3 dv = new Vector3();
+    dv.sub(position(corners[yCorner]), origin);
+
+    Vector3 normal = new Vector3();
+    normal.cross(du, dv);
+    if (normal.lengthSquared() < 1e-12) {
+      return null;
+    }
+
+    // The normal of a quad points the way the face is seen from. Chunky only renders quads from the
+    // front, so when the texture is mirrored the quad is built from the other end.
+    Vector3 right = new Vector3(corners[3][0] - corners[0][0], corners[3][1] - corners[0][1],
+      corners[3][2] - corners[0][2]);
+    Vector3 up = new Vector3(corners[0][0] - corners[1][0], corners[0][1] - corners[1][1],
+      corners[0][2] - corners[1][2]);
+    Vector3 outward = new Vector3();
+    outward.cross(right, up);
+
+    double u0 = texture[0][0] / 16;
+    double u1 = texture[xCorner][0] / 16;
+    double v0 = 1 - texture[0][1] / 16;
+    double v1 = 1 - texture[yCorner][1] / 16;
+
+    Vector3 v0Position = new Vector3(origin);
+    Vector3 xEnd = new Vector3(origin);
+    xEnd.add(du);
+    Vector3 yEnd = new Vector3(origin);
+    yEnd.add(dv);
+    Vector4 textureArea = new Vector4(u0, u1, v0, v1);
+    if (normal.dot(outward) < 0) {
+      // Start at the other end of the u axis and walk back.
+      Vector3 newY = new Vector3(yEnd);
+      newY.add(du);
+      v0Position = xEnd;
+      xEnd = new Vector3(origin);
+      yEnd = newY;
+      textureArea = new Vector4(u1, u0, v0, v1);
+    }
+    return new Quad(v0Position, xEnd, yEnd, textureArea);
+  }
+
+  private static Vector3 position(double[] corner) {
+    return new Vector3(corner[0], corner[1], corner[2]);
+  }
+
+  /** Turn a point of a 16x16 texture by quarter turns about the center of the texture. */
+  private static double[] turnAboutCenter(double u, double v, int turns) {
+    double a = u - 8;
+    double b = v - 8;
+    for (int turn = 0; turn < turns; turn++) {
+      double next = -b;
+      b = a;
+      a = next;
+    }
+    return new double[] {8 + a, 8 + b};
+  }
+
+  /**
+   * How many quarter turns the texture area of a face has to be turned for uvlock: the angle between
+   * the texture layout of the face and the layout of the side it faces after the model is rotated.
+   * The layout of a side is the one that is used if no texture area is given.
+   */
+  static int uvLockTurns(ModelData.Direction direction, int xRotation, int yRotation) {
+    double[] u = textureAxisU(direction);
+    double[] normal = normal(direction);
+    rotateVector(u, xRotation, yRotation);
+    rotateVector(normal, xRotation, yRotation);
+    ModelData.Direction facing = nearest(normal);
+    double cos = dot(u, textureAxisU(facing));
+    double sin = dot(u, textureAxisV(facing));
+    return Math.floorMod((int) Math.round(Math.atan2(sin, cos) / (Math.PI / 2)), 4);
+  }
+
+  private static void rotateVector(double[] vector, int xRotation, int yRotation) {
+    if (xRotation != 0) {
+      rotateAxis(vector, 'x', Math.toRadians(-xRotation));
+    }
+    if (yRotation != 0) {
+      rotateAxis(vector, 'y', Math.toRadians(-yRotation));
+    }
+  }
+
+  private static double dot(double[] a, double[] b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+
+  private static ModelData.Direction nearest(double[] vector) {
+    double ax = Math.abs(vector[0]);
+    double ay = Math.abs(vector[1]);
+    double az = Math.abs(vector[2]);
+    if (ax >= ay && ax >= az) {
+      return vector[0] > 0 ? ModelData.Direction.EAST : ModelData.Direction.WEST;
+    }
+    if (ay >= az) {
+      return vector[1] > 0 ? ModelData.Direction.UP : ModelData.Direction.DOWN;
+    }
+    return vector[2] > 0 ? ModelData.Direction.SOUTH : ModelData.Direction.NORTH;
+  }
+
+  private static double[] normal(ModelData.Direction direction) {
+    switch (direction) {
+      case DOWN:
+        return new double[] {0, -1, 0};
+      case UP:
+        return new double[] {0, 1, 0};
+      case NORTH:
+        return new double[] {0, 0, -1};
+      case SOUTH:
+        return new double[] {0, 0, 1};
+      case WEST:
+        return new double[] {-1, 0, 0};
+      case EAST:
+      default:
+        return new double[] {1, 0, 0};
+    }
+  }
+
+  /** The way u grows on a side, in the world, if no texture area is given. */
+  private static double[] textureAxisU(ModelData.Direction direction) {
+    switch (direction) {
+      case DOWN:
+      case UP:
+      case SOUTH:
+        return new double[] {1, 0, 0};
+      case NORTH:
+        return new double[] {-1, 0, 0};
+      case WEST:
+        return new double[] {0, 0, 1};
+      case EAST:
+      default:
+        return new double[] {0, 0, -1};
+    }
+  }
+
+  /** The way v grows on a side, in the world, if no texture area is given. */
+  private static double[] textureAxisV(ModelData.Direction direction) {
+    switch (direction) {
+      case DOWN:
+        return new double[] {0, 0, -1};
+      case UP:
+        return new double[] {0, 0, 1};
+      default:
+        return new double[] {0, -1, 0};
+    }
+  }
+
+  private static double[] defaultUv(ModelData.Direction direction, double[] from, double[] to) {
+    double x1 = from[0], y1 = from[1], z1 = from[2];
+    double x2 = to[0], y2 = to[1], z2 = to[2];
+    switch (direction) {
+      case DOWN:
+        return new double[] {x1, 16 - z2, x2, 16 - z1};
+      case UP:
+        return new double[] {x1, z1, x2, z2};
+      case NORTH:
+        return new double[] {16 - x2, 16 - y2, 16 - x1, 16 - y1};
+      case SOUTH:
+        return new double[] {x1, 16 - y2, x2, 16 - y1};
+      case WEST:
+        return new double[] {z1, 16 - y2, z2, 16 - y1};
+      case EAST:
+      default:
+        return new double[] {16 - z2, 16 - y2, 16 - z1, 16 - y1};
+    }
+  }
+
+  /** The corners of a face, top left first, going down and around, as seen from outside. */
+  private static double[][] corners(ModelData.Direction direction, double[] from, double[] to) {
+    double x1 = from[0], y1 = from[1], z1 = from[2];
+    double x2 = to[0], y2 = to[1], z2 = to[2];
+    switch (direction) {
+      case DOWN:
+        return new double[][] {{x1, y1, z2}, {x1, y1, z1}, {x2, y1, z1}, {x2, y1, z2}};
+      case UP:
+        return new double[][] {{x1, y2, z1}, {x1, y2, z2}, {x2, y2, z2}, {x2, y2, z1}};
+      case NORTH:
+        return new double[][] {{x2, y2, z1}, {x2, y1, z1}, {x1, y1, z1}, {x1, y2, z1}};
+      case SOUTH:
+        return new double[][] {{x1, y2, z2}, {x1, y1, z2}, {x2, y1, z2}, {x2, y2, z2}};
+      case WEST:
+        return new double[][] {{x1, y2, z1}, {x1, y1, z1}, {x1, y1, z2}, {x1, y2, z2}};
+      case EAST:
+      default:
+        return new double[][] {{x2, y2, z2}, {x2, y1, z2}, {x2, y1, z1}, {x2, y2, z1}};
+    }
+  }
+
+  /** Rotate a point (in pixels) with the rotation of an element. */
+  private static void rotateElement(double[] point, ModelData.Rotation rotation) {
+    double[] origin = rotation.origin;
+    for (int i = 0; i < 3; i++) {
+      point[i] -= origin[i];
+    }
+    rotateAxis(point, rotation.axis, Math.toRadians(rotation.angle));
+    if (rotation.rescale) {
+      double scale = 1 / Math.cos(Math.toRadians(rotation.angle));
+      switch (rotation.axis) {
+        case 'x':
+          point[1] *= scale;
+          point[2] *= scale;
+          break;
+        case 'y':
+          point[0] *= scale;
+          point[2] *= scale;
+          break;
+        default:
+          point[0] *= scale;
+          point[1] *= scale;
+          break;
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      point[i] += origin[i];
+    }
+  }
+
+  /** Rotate a point of the block (0 to 1) with the rotation of a block state (clockwise degrees). */
+  private static void rotateModel(double[] point, int xRotation, int yRotation) {
+    if (xRotation == 0 && yRotation == 0) {
+      return;
+    }
+    for (int i = 0; i < 3; i++) {
+      point[i] -= 0.5;
+    }
+    // The game turns blocks clockwise, which is a negative angle for a right-handed system.
+    if (xRotation != 0) {
+      rotateAxis(point, 'x', Math.toRadians(-xRotation));
+    }
+    if (yRotation != 0) {
+      rotateAxis(point, 'y', Math.toRadians(-yRotation));
+    }
+    for (int i = 0; i < 3; i++) {
+      point[i] += 0.5;
+    }
+  }
+
+  private static void rotateAxis(double[] p, char axis, double angle) {
+    double cos = Math.cos(angle);
+    double sin = Math.sin(angle);
+    double x = p[0], y = p[1], z = p[2];
+    switch (axis) {
+      case 'x':
+        p[1] = y * cos - z * sin;
+        p[2] = y * sin + z * cos;
+        break;
+      case 'y':
+        p[0] = x * cos + z * sin;
+        p[2] = -x * sin + z * cos;
+        break;
+      default:
+        p[0] = x * cos - y * sin;
+        p[1] = x * sin + y * cos;
+        break;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+ "parent": "golden:block/cube",
+ "textures": {
+  "all": "golden:block/b"
+ }
+}

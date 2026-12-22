@@ -1,0 +1,8 @@
+{
+  "name": "Mod Blocks",
+  "author": "ads103",
+  "main": "io.github.ads103.chunky.modblocks.ModBlocksPlugin",
+  "version": "${version}",
+  "targetVersion": "2.5.0",
+  "description": "Renders blocks that mods (NeoForge, Forge) add to Minecraft, using the block states, models and textures from the mod jars."
+}

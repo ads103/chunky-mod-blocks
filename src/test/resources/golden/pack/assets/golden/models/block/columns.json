@@ -1,0 +1,40 @@
+{
+ "elements": [
+  {
+   "faces": {
+    "down": {
+     "texture": "#b"
+    },
+    "east": {
+     "texture": "#a"
+    },
+    "north": {
+     "texture": "#b"
+    },
+    "south": {
+     "texture": "#a"
+    },
+    "up": {
+     "texture": "#a"
+    },
+    "west": {
+     "texture": "#b"
+    }
+   },
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    16,
+    16,
+    16
+   ]
+  }
+ ],
+ "textures": {
+  "a": "golden:block/a",
+  "b": "golden:block/b"
+ }
+}

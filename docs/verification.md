@@ -1,0 +1,144 @@
+# How the plugin was checked
+
+Everything here was run on one Linux machine, on Minecraft 1.21.1 with NeoForge 21.1.268 and the All the Mods 10
+pack (494 mod jars, plus the `kubejs` folder and two generated resource packs of the instance). The plugin ran on an
+**unmodified** Chunky, snapshot 2.5.0-SNAPSHOT.495 (`5acb6c2a`). "Verified" means that a program produced the
+result and it was read, "not verified" is said where it applies.
+
+| what | how | result |
+|---|---|---|
+| geometry and texture coordinates against the game's own code | `GameBake` runs the game's classes, the comparison checks every quad | see 1 |
+| the same, for a synthetic pack in every test run | `ModBakerGoldenTest` | 352 model references, 3,136 quads, all identical |
+| unit tests | `tools/run-tests.sh` (JUnit 4) | 58 tests pass |
+| rendered pictures | Chunky renders vanilla blocks twice, once with its own models and once with the plugin's, from the game's JSON | noise level, see 3 |
+| robustness | every block state of every jar of the pack through the block provider | no crashes, see 4 |
+| the user interface | the real Chunky window on a virtual display | the tab is there and works, see 5 |
+
+## 1. Quads against the game's own code
+
+`tools/game-oracle` runs the game's `BlockModel`, `BlockElement` and `FaceBakery` (from the NeoForge client jar)
+without the game and dumps the quads for every model reference of every block state file. The comparison
+(`GameGolden`, `tools/compare-with-game.sh`) bakes the same references with the plugin and compares the four corners of
+every quad (positions within 1e-4, texture coordinates within 2e-4), the texture, and how many quads there are.
+Faces without area (the sides of flat elements) are left out on both sides.
+
+**Vanilla Minecraft 1.21.1**, all 1,062 block state files: 5,163 distinct (model, x, y, uvlock) references.
+5,092 identical, 0 with a difference, 71 approximated by the plugin because the game draws them with code (signs, hanging signs,
+banners, beds, chests, ender chest, shulker boxes, skulls, decorated pot, conduit, end portal, barrier, the light blocks,
+structure void, moving piston, lava, water, pitcher crop). 50,899 quads compared, 0 differences.
+
+**The whole pack**: 378,568 model references (distinct model, x, y, uvlock) from 54,049 block state files:
+
+| | model references | share |
+|---|---|---|
+| identical to the game (same quads, corners, texture, texture area) | 329,272 | 87.0% |
+| with a difference | **0** | 0% |
+| approximated by the plugin (the game draws them in code, no usable model) | 1,076 | 0.3% |
+| not comparable (below) | 48,220 | 12.7% |
+
+11,960,790 quads were compared in the identical ones: **0 differences** in geometry, texture coordinates, texture or number of quads.
+The not comparable ones are not a result, they are what this check cannot say anything about:
+
+* 21,391 references use a model with a parent that the game's own loader refuses: 26 model files have an element rotation other
+  than 0, ±22.5 or ±45 degrees ("Invalid rotation 7.5 found, only -45/-22.5/0/22.5/45 allowed"; Handcrafted benches and similar)
+  and one has a `from` outside the allowed range. (1,050 more references name such a model directly; they are left out of the
+  378,568.) In the game these would be missing-model cubes, unless another mod lifts the limit (not checked). The plugin draws them
+  as given.
+* 26,829 references need code of the mod to make their geometry: `fusion:model` (connected textures) 19,646, `amendments:wall_lantern`
+  1,872, `domum_ornamentum:materially_textured` 1,189, `neoforge:obj` 841, the Bibliocraft, Sophisticated Storage, Supplementaries and
+  Immersive Engineering loaders, and about 50 more, mostly with one to a few hundred references each. The plugin draws their plain
+  elements if the model has some, otherwise a cube.
+
+What this does not cover is in `tools/game-oracle/README.md`: block state selection, culling, shading and the loaders
+that make geometry by code.
+
+### What the comparison found (and the plugin fixed)
+
+* A texture reference that is the bare name of a variable (`"texture": "all"`, used by the vanilla heavy core model).
+* `uvlock`: the game turns the texture of a rotated face by the rotation of the model, adds the rotation of the face with the
+  opposite sign, and rebuilds the texture area from two corners so it keeps its direction. The first version of the plugin got
+  stairs, trapdoors and many mod models wrong. It was first noticed in a rendered picture, then fixed by transcribing the game's
+  algorithm; 21,785 model references of the pack differed before.
+* A texture area without height or width (a face that shows one line of pixels, used by food models of a mod): which edge of
+  the quad the texture runs along was decided by values that are equal in that case. Decided by the number of quarter turns now.
+* Composite models (`neoforge:composite`): NeoForge bakes each child as a model of its own. The children cannot use the texture
+  variables of the composite model, the elements of the composite model itself are not used, a child can be a composite model
+  again (it inherits the loader of its parent), and `separate_transforms` uses its `base` model. The plugin was more generous
+  than that and now follows it.
+* Faces that the game bakes with no area were counted as quads.
+
+## 2. Unit tests
+
+58 tests, run with `tools/run-tests.sh` (plain `javac` and JUnit 4.13.2 from the Gradle distribution; `./gradlew test`
+needs the JUnit dependency from Maven Central, which was not available on the machine, so **`./gradlew test` itself was
+not run**): the golden test, the block state parser (variants, weights, multipart, `when` with lists, negation, `OR`/`AND`),
+the configuration format, JSON that the game reads but Chunky's parser does not (byte order mark, comments, text after the
+value), model resolution (parents, texture variables, composite, separate transforms, empty, own loader replacing the parent's),
+asset discovery and path safety, settings precedence, the baker (tint guess, sharing of models and quads, a flat texture area,
+uvlock turns). Changing three of the behaviours on purpose (path safety, negation in `when`, the default of `autoDetect`) made
+4 tests fail, and the new test for flat texture areas fails with the old code: the tests do check what they say.
+
+## 3. Rendered pictures
+
+Chunky renders a scene twice on the unmodified baseline: once with its own block classes, once with the plugin building the same
+vanilla blocks from the game's JSON files (a test-only switch, by default the plugin leaves `minecraft:` blocks to Chunky). The
+scenes are rows of block states seen from above (`modtest/gen_vanilla.py` of the session that made this, not part of this repo).
+The pictures are path traced with 32 samples per pixel, so two renders of the *same* setup already differ by noise. Mean absolute
+error per pixel (0 to 1) on three scenes, measured:
+
+| scene | stock vs stock (two renders) | stock vs plugin |
+|---|---|---|
+| stairs (facing south) | 0.0081 | 0.0122 |
+| walls | 0.0122 | 0.0146 |
+| barrels | 0.0108 | 0.0118 |
+
+The plugin renders of the other scenes (stairs from the north 0.0133, trapdoors 0.0137, slabs 0.0128, barrels from the north
+0.0094) are in the same range. So the pictures are the same up to noise **and a small excess of 0.001 to 0.004**. The excess is not
+noise: a few tiles differ by up to 0.15 where the picture of the blocks differs. The ones that were looked at one by one are blocks where
+*Chunky's built-in model is not the game's model*; the plugin's quads for the same blocks are identical to the game's (section 1):
+
+* logs: Chunky's `LogModel` draws the side faces mirrored compared with the game (`chunky-core-issues.md` #11);
+* chains: the built-in model gives the two crossed planes the same half of the texture on both sides, the game's model uses the left
+  half for one side and the right half for the other;
+* amethyst clusters and buds: the built-in sprite model spans the whole block diagonal, the game's `cross` model spans 0.8 to 15.2 of 16;
+* levers: the built-in handle sits 1.35/16 higher and shows another area of the texture than the game's JSON (which also has its base
+  start at `y = -0.02`).
+
+Not every differing tile of every scene was classified. A render with the plugin on the unmodified Chunky of the blocks near the
+coordinates of the original request (mods found next to the world) shows the mod blocks, without the plugin they are purple
+unknown blocks. That picture is in the report of the session, not in this repo.
+
+## 4. Robustness
+
+Every block state file of the 494 jars, with every property combination that the file mentions (611,452 states) through the block
+provider: no crashes, 591,391 give a block, 18,522 are approximated by a cube (the log says which and why), 1,491 draw nothing, 48 are
+not provided at all (blocks without a model, and `minecraft:` names that Chunky draws itself). 50 seconds on one thread, with a
+2 GB heap and no cache resets; the heap that is still in use at the end is 1.2 GB, for the whole pack. (Before the quads were shared
+the same run needed more than 4 GB.)
+
+## 5. The user interface
+
+Run on a virtual display (Xvfb, software rendering), not on the user's screen:
+
+* The real Chunky window with the plugin loaded from `chunky.json`: "Mod blocks" is the last entry of the list of render controls
+  (see the picture in the README). Selecting it shows the controls; the text wraps within the panel after a layout fix that this
+  check found.
+* The tab on its own, driven in code like a user would: a fresh scene, a scene with a world (the mods next to it are found and counted),
+  turning the detection off and listing paths (the scene's `additionalData` has them afterwards), saving them as the default (the
+  settings of Chunky have them afterwards), opening the list of blocks that are not drawn exactly.
+
+**Not verified**: the file and folder dialogs (they cannot be driven without a window manager), the *Reload chunks* button with a
+real scene, how the list of problem blocks fills while chunks load in a real session, and anything on Windows or macOS.
+
+## 6. Things that were wrong and were corrected
+
+* The first "vanilla differential" never ran the plugin (it was not enabled in `chunky.json`), so it proved nothing. The harness
+  now refuses to compare when the log does not show that the plugin produced blocks.
+* A suspicion that plain textured cubes of Chunky are mirrored compared with the game was wrong (`AABBModel` flips `v` on top faces);
+  only `LogModel` deviates.
+* The claim that the game reads mod JSON leniently was wrong (strict Gson: byte order mark yes, comments no, text after the value is
+  ignored). The plugin accepts comments anyway, it is more lenient than the game.
+* The claim that Chunky does not reset `additionalData` for a new scene was wrong.
+* A first reading that "the plugin needs Forge" was wrong for this pack: it is NeoForge.
+* The first uvlock rewrite of the plugin matched the game on stairs, but not on faces with their own rotation, which the first
+  comparison with the game's code showed.
