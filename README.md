@@ -82,8 +82,9 @@ The vanilla textures and models that mod models refer to come from the Minecraft
 * Animated textures show the first frame. Tints: faces with a tint index that look like grass or foliage
   (by the name of the block or the texture) get Chunky's biome grass or foliage color, other tint indices
   are drawn untinted, a constant color in the model is applied.
-* The jars are read when the blocks of the scene need them. (Memory use on a very large pack is a known
-  weakness, see "Known limits".)
+* The jars are read when the blocks of the scene need them. Equal quads are shared between models: baking every
+  block state of a 494-mod pack (611,452 states) takes about 1.2 GB of heap and finishes with a 2 GB heap; a
+  world only bakes the blocks it contains.
 
 ## What it does not do (yet)
 
@@ -100,8 +101,9 @@ The vanilla textures and models that mod models refer to come from the Minecraft
   such a loader (most of them `fusion:model`, connected textures, which show their unconnected look).
 * The `transform` of a model (a rotation or shift of the whole model, 4 models and 55 composite children
   in the test pack) is not applied. Item display transforms (`display`) do not matter for blocks.
-* Mod **fluids** are drawn as full cubes with the texture of the fluid: Chunky has no model for custom fluids, so
-  there are no levels, no flow and no waves.
+* Mod **fluids** are drawn as full cubes with the particle texture of their model (mostly what the mod names
+  as the fluid's texture, not checked for every fluid): Chunky has no model for custom fluids, so there are no
+  levels, no flow and no waves.
 * Variants with weights: the game picks one of them by a random number per position, Chunky has one model per
   block state, so the plugin uses the one with the highest weight (the first on ties).
 * No emission: glowing blocks (torches, lamps, ...) render as normal blocks.
