@@ -95,6 +95,11 @@ The vanilla textures and models that mod models refer to come from the Minecraft
   block state names, which is often empty or only the particle texture; the plugin then draws a cube
   with the particle texture so that the block is at least visible. The log says once for each
   block that this was done.
+* Blocks whose model is empty (no elements and no particle texture, like the model of air) are **not drawn**.
+  For vanilla that is right (air, barrier, light blocks), for mods it means that the shape is probably made by
+  the mod's code. In the test pack (All the Mods 10) 157 of 52,890 block names have no state that draws
+  anything, for example the AE2 cable bus, drive and quartz glass (the model file of the drive is just `{}`),
+  all 44 Copycats+ blocks and 72 Modern Industrialization blocks. The log says "has no geometry" for them.
 * Model loaders that make geometry from other formats or by code (OBJ, glTF, Geckolib, models made by
   code, connected textures, fluid containers, ...) are not supported. Such blocks use the plain elements of
   the model if there are any, otherwise a cube. About 7% of the model references of the test pack have
