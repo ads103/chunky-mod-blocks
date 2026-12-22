@@ -98,11 +98,11 @@ noise: a few tiles differ by up to 0.15 where the picture of the blocks differs.
 *Chunky's built-in model is not the game's model*; the plugin's quads for the same blocks are identical to the game's (section 1):
 
 * logs: Chunky's `LogModel` draws the side faces mirrored compared with the game (`chunky-core-issues.md` #11);
-* chains: the built-in model gives the two crossed planes the same half of the texture on both sides, the game's model uses the left
-  half for one side and the right half for the other;
+* chains lying along x or z: Chunky's `ChainModel` has the texture running the other way round, end for end, than the game's blockstate
+  rotation (`x=90,y=90` / `x=90`) gives; for a chain along y the quads are identical (checked by printing both sets of quads);
 * amethyst clusters and buds: the built-in sprite model spans the whole block diagonal, the game's `cross` model spans 0.8 to 15.2 of 16;
-* levers: the built-in handle sits 1.35/16 higher and shows another area of the texture than the game's JSON (which also has its base
-  start at `y = -0.02`).
+* levers: the built-in handle sits about 1.35/16 higher than the game's model puts it (the game's handle turns about `y = 1`, the
+  built-in one about `y = 2.35`).
 
 Not every differing tile of every scene was classified. A render with the plugin on the unmodified Chunky of the blocks near the
 coordinates of the original request (mods found next to the world) shows the mod blocks, without the plugin they are purple
