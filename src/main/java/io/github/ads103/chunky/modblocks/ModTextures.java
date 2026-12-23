@@ -62,6 +62,7 @@ public final class ModTextures {
   public static void reset() {
     cache.clear();
     opaque.clear();
+    FluidModel.reset();
   }
 
   /**
@@ -224,6 +225,9 @@ public final class ModTextures {
     }
     return count * 4 >= data.length;
   }
+
+  /** One transparent pixel. */
+  static final Texture NOTHING = new Texture(new BitmapImage(1, 1));
 
   private static BitmapImage createMissingImage() {
     BitmapImage image = new BitmapImage(16, 16);

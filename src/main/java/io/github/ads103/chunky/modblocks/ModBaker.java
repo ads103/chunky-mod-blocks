@@ -48,6 +48,10 @@ public final class ModBaker {
     public boolean approximated = false;
     /** True if there is only a cube that stands for a model that could not be drawn at all. */
     boolean placeholder = false;
+    /** If this is a fluid: what makes it look different next to other blocks. */
+    FluidModel fluid = null;
+    /** If this is a sign: the kind of sign. */
+    SignText.Kind sign = null;
     /** The texture of that cube, null if there is none. */
     ResourceLocation placeholderTexture = null;
     /** True if one can see through a model like through colored glass. */

@@ -39,6 +39,9 @@ import java.util.Set;
 final class EntityModels {
   /** Words that say which kind of sign a block is. Of these, only "hanging" is in the names of the textures. */
   private static final Set<String> SIGN_WORDS = Set.of("sign", "signs", "wall", "hanging", "standing", "ceiling");
+  /** Which quads are the two sides of the board of a sign. The board is the first box of the model. */
+  static final int SIGN_FRONT = 3;
+  static final int SIGN_BACK = 5;
   private static final String[] SIDES = {"south", "west", "north", "east"};
 
   private EntityModels() {
@@ -123,6 +126,7 @@ final class EntityModels {
     if (standing) {
       shape.box(0, 14, -1, -2, -1, 2, 14, 2);
     }
+    shape.baked.sign = SignText.Kind.NORMAL;
     return shape.baked;
   }
 
@@ -149,6 +153,7 @@ final class EntityModels {
         }
       }
     }
+    shape.baked.sign = SignText.Kind.HANGING;
     return shape.baked;
   }
 

@@ -22,6 +22,7 @@ import se.llbit.chunky.block.BlockProvider;
 import se.llbit.chunky.entity.Entity;
 import se.llbit.log.Log;
 import se.llbit.math.Vector3;
+import se.llbit.nbt.CompoundTag;
 import se.llbit.nbt.Tag;
 
 import java.util.ArrayList;
@@ -91,10 +92,20 @@ public class ModBlockProvider implements BlockProvider {
     // The game leaves this to the code of each block. Leaves have this property, and all their sides are drawn.
     ModBaker.InnerSides innerSides = ModAssets.isGlass(name) ? ModBaker.InnerSides.HIDDEN
       : properties.containsKey("persistent") ? ModBaker.InnerSides.DRAWN : ModBaker.InnerSides.HIDDEN_IF_TRANSLUCENT;
-    ModelCells cells = ModBaker.combine(bake(name, definition, properties), innerSides);
+    List<ModBaker.Baked> models = bake(name, definition, properties);
+    boolean isSign = models.size() == 1 && models.get(0).sign != null;
+    CompoundTag text = isSign ? SignText.read(tag) : null;
     int[] looks = Looks.read(tag);
-    if (looks != null) {
-      cells = ModBaker.withLooks(cells, looks);
+    ModelCells cells;
+    if (text != null) {
+      cells = ModelCells.split(SignText.addTo(models.get(0), text));
+    } else if (looks != null && models.size() == 1 && models.get(0).fluid != null) {
+      cells = ModelCells.split(models.get(0).fluid.bake(looks[0]));
+    } else {
+      cells = ModBaker.combine(models, innerSides);
+      if (looks != null) {
+        cells = ModBaker.withLooks(cells, looks);
+      }
     }
     if (cells.own().approximated) {
       ModModels.warnOnce("Block " + name + " is only approximated by a cube");
@@ -115,6 +126,9 @@ public class ModBlockProvider implements BlockProvider {
     ModBlock block = new ModBlock(name, cells, description.toString(), tag, new Placement(light));
     if (light != null) {
       block.setLightLevel(light.level());
+    }
+    if (isSign && text == null) {
+      block.setSign();
     }
     return forScene(block);
   }

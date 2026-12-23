@@ -26,6 +26,7 @@ import se.llbit.chunky.resources.Texture;
 import se.llbit.math.Quad;
 import se.llbit.math.Ray;
 import se.llbit.math.Vector3;
+import se.llbit.nbt.CompoundTag;
 import se.llbit.nbt.Tag;
 
 import java.util.Arrays;
@@ -52,6 +53,7 @@ public class ModBlock extends AbstractModelBlock {
   private final ModelCells cells;
   private final Tag tag;
   private PlacementListener listener;
+  private boolean isSign = false;
 
   /**
    * @param tag      The tag of the block in the world. May be null if the block is not placed.
@@ -116,6 +118,27 @@ public class ModBlock extends AbstractModelBlock {
   @Override
   public boolean isReplacedByEntities() {
     return false;
+  }
+
+  /** This is a sign without a text. If there is a text in the world, the block gets another tag with the text. */
+  void setSign() {
+    isSign = true;
+  }
+
+  @Override
+  public boolean isModifiedByBlockEntity() {
+    return isSign;
+  }
+
+  @Override
+  public Tag getNewTagWithBlockEntity(Tag blockTag, CompoundTag entityTag) {
+    CompoundTag text = SignText.of(entityTag);
+    return text == null ? null : SignText.withText(blockTag, text);
+  }
+
+  /** @return True if this is the other block with a text */
+  boolean isSignWithText(ModBlock other) {
+    return other.isSign && name.equals(other.name) && SignText.read(tag) != null;
   }
 
   /** @param level Light that the block gives off in the game, from 0 to 15 */

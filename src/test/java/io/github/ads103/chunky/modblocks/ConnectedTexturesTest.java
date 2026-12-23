@@ -166,46 +166,73 @@ public class ConnectedTexturesTest {
     assertEquals("", tile(palette, octree, 6, 5, 5, -1, 0, 0));
   }
 
-  private double height(int x, int y, int z) {
-    double height = 0;
+  /** @return The heights of the corners of the surface in 1/63 from the north west clockwise, and the number of quads */
+  private String fluid(int x, int y, int z) {
     QuadModel model = (QuadModel) ((ModBlock) octree.getBlock(x, y, z, palette)).getModel();
+    double[] height = {-1, -1, -1, -1};
     for (int i = 0; i < model.getQuads().length; i++) {
-      Quad quad = model.getQuads()[i];
-      if (model.getTextures()[i].getBitmap().getPixel(0, 0) != 0) {
-        height = Math.max(height, Math.max(quad.o.y, quad.o.y + Math.max(quad.xv.y, quad.yv.y)));
+      Quad q = model.getQuads()[i];
+      if (q.n.y > 0.1) {
+        boolean isWhole = (model.getTextures()[i].getBitmap().getPixel(0, 0) >>> 24) != 0
+          && (model.getTextures()[i].getBitmap().getPixel(1, 0) >>> 24) != 0
+          && (model.getTextures()[i].getBitmap().getPixel(0, 1) >>> 24) != 0;
+        for (int corner = 0; corner < (isWhole ? 4 : 3); corner++) {
+          double cx = q.o.x + (corner & 1) * q.xv.x + (corner >> 1) * q.yv.x;
+          double cy = q.o.y + (corner & 1) * q.xv.y + (corner >> 1) * q.yv.y;
+          double cz = q.o.z + (corner & 1) * q.xv.z + (corner >> 1) * q.yv.z;
+          int index = cz < 0.5 ? (int) cx : 3 - (int) cx;
+          org.junit.Assert.assertTrue("both triangles meet", height[index] < 0 || Math.abs(height[index] - cy) < 1e-9);
+          height[index] = cy;
+        }
       }
     }
-    return height;
+    StringBuilder result = new StringBuilder();
+    for (double h : height) {
+      result.append(h < 0 ? "- " : Math.round(h * 63) + " ");
+    }
+    return result + "| " + model.getQuads().length;
   }
 
   @Test
   public void fluidsHaveTheShapeOfWater() throws IOException {
     pack.texture("oil_still", 1, 0x80102030);
     pack.block("oil", "{\"textures\":{\"particle\":\"t:block/oil_still\"}}");
-    put(5, 5, 5, "t:oil", "level", "0");
-    put(5, 6, 5, "t:oil", "level", "8");
-    put(6, 5, 5, "t:oil", "level", "3");
+    pack.block("stone", "{\"textures\":{\"all\":\"t:block/x\"}," + TestPack.CUBE + "}");
+    // A pool of 3x3 sources between solid blocks
+    for (int x = 1; x < 6; x++) {
+      for (int z = 1; z < 6; z++) {
+        boolean isEdge = x == 1 || x == 5 || z == 1 || z == 5;
+        put(x, 2, z, isEdge ? "t:stone" : "t:oil", "level", "0");
+      }
+    }
+    // A waterfall, that flows away at the bottom
+    put(8, 6, 4, "t:oil", "level", "0");
+    put(8, 5, 4, "t:oil", "level", "8");
+    put(9, 5, 4, "t:oil", "level", "1");
     put(12, 5, 5, "t:oil", "level", "0");
     finish();
-    assertEquals(8 / 9.0, height(12, 5, 5), 1e-9);
-    assertEquals("the surface from above and below, the bottom, four sides", 7, drawn(12, 5, 5));
-    assertEquals("full below the same fluid", 1, height(5, 5, 5), 1e-9);
-    assertEquals("no surface, and three sides with two parts", 7, drawn(5, 5, 5));
-    assertEquals("", tile(palette, octree, 5, 5, 5, 0, 1, 0));
-    assertEquals(8 / 9.0, height(5, 6, 5), 1e-9);
-    assertEquals("no bottom", 6, drawn(5, 6, 5));
-    assertEquals(5 / 9.0, height(6, 5, 5), 1e-9);
-    assertEquals("three sides", 6, drawn(6, 5, 5));
-    assertEquals("", tile(palette, octree, 6, 5, 5, -1, 0, 0));
-    assertEquals("", tile(palette, octree, 5, 5, 5, 1, 0, 0));
+    assertEquals("flat, with surface (2 quads), bottom and no sides", "56 56 56 56 | 3", fluid(3, 2, 3));
+    assertEquals("also at the edge of the pool, where the sides are behind stone", "56 56 56 56 | 5", fluid(2, 2, 2));
+    // With air on two sides: (10 * 8/9 + 0 + 0) / 12
+    assertEquals("47 47 47 47 | 7", fluid(12, 5, 5));
+    assertEquals("the same if it was not changed", "47 47 47 47 | 7", fluid(12, 5, 5));
+    assertEquals("full below the same fluid, without surface", "- - - - | 4", fluid(8, 5, 4));
+    assertEquals("without bottom", "47 47 47 47 | 6", fluid(8, 6, 4));
+    // On one side as high as the full block. On the other there is air: (7/9 + 0 + 0) / 3
+    assertEquals("63 16 16 63 | 6", fluid(9, 5, 4));
   }
 
-  private int drawn(int x, int y, int z) {
-    int count = 0;
-    for (se.llbit.chunky.resources.Texture texture : ((QuadModel) ((ModBlock) octree.getBlock(x, y, z, palette)).getModel()).getTextures()) {
-      count += texture.getBitmap().getPixel(0, 0) != 0 ? 1 : 0;
-    }
-    return count;
+  @Test
+  public void aSurfaceThatIsNotFlatHasTwoTriangles() throws IOException {
+    pack.texture("oil_still", 1, 0x80102030);
+    pack.block("oil", "{\"textures\":{\"particle\":\"t:block/oil_still\"}}");
+    put(5, 5, 5, "t:oil", "level", "1");
+    put(4, 5, 5, "t:oil", "level", "0");
+    put(5, 5, 4, "t:oil", "level", "0");
+    put(4, 5, 4, "t:oil", "level", "0");
+    finish();
+    // The corner with three sources: (3 * 10 * 8/9 + 7/9) / 31. With one of them: (10 * 8/9 + 7/9) / 13. No source: 7/9 / 3
+    assertEquals("two triangles from two sides, the bottom and two sides", "56 47 16 47 | 7", fluid(5, 5, 5));
   }
 
   @Test

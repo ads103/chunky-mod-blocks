@@ -104,12 +104,12 @@ final class Placements {
         continue;
       }
       Block there = octree.getBlock(x, y, z, palette);
-      if (there != block.block) {
+      if (there != block.block && !(there instanceof ModBlock && ((ModBlock) there).isSignWithText(block.block))) {
         // Each scene has its own blocks, so this one is left over from loading that was interrupted. Or it is
         // completely enclosed.
         continue;
       }
-      blocks.add(new Placed(block.block, x, y, z));
+      blocks.add(new Placed((ModBlock) there, x, y, z));
     }
     placed = new ArrayList<>();
     blocks = Looks.place(blocks, octree, palette, origin);
