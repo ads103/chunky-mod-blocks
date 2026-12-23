@@ -1,5 +1,7 @@
 # How the plugin was checked
 
+This is about version 0.2.0. Sections 3, 4 and 6 are from 0.1.0 and were not repeated.
+
 Everything here was run on one Linux machine, on Minecraft 1.21.1 with NeoForge 21.1.268 and the All the Mods 10
 pack (494 mod jars, plus the `kubejs` folder and two generated resource packs of the instance). The plugin ran on an
 **unmodified** Chunky, snapshot 2.5.0-SNAPSHOT.495 (`5acb6c2a`). "Verified" means that a program produced the
@@ -9,10 +11,12 @@ result and it was read, "not verified" is said where it applies.
 |---|---|---|
 | geometry and texture coordinates against the game's own code | `GameBake` runs the game's classes, the comparison checks every quad | see 1 |
 | the same, for a synthetic pack in every test run | `ModBakerGoldenTest` | 352 model references, 3,136 quads, all identical |
-| unit tests | `tools/run-tests.sh` (JUnit 4) | 62 tests pass |
+| 3D models against the code of NeoForge | `MeshBake` runs its loaders, 300 rays at each model | see 1 |
+| signs, chests, beds, shulker boxes, connected textures | against the classes of the game, Fusion and Athena | see 1 |
+| unit tests | `tools/run-tests.sh` (JUnit 4) | 125 tests pass |
 | rendered pictures | Chunky renders vanilla blocks twice, once with its own models and once with the plugin's, from the game's JSON | noise level, see 3 |
 | robustness | every block state of every jar of the pack through the block provider | no crashes, see 4 |
-| rendering on the GPU | 315 mod blocks rendered with Chunky's renderer and with chunky-opencl-parity | 314 look the same, see 7 |
+| rendering on the GPU | 514 mod blocks rendered with Chunky's renderer and with chunky-opencl-parity | all look the same, see 7 |
 | the user interface | the real Chunky window on a virtual display | the tab is there and works, see 5 |
 
 ## 1. Quads against the game's own code
@@ -28,27 +32,47 @@ Faces without area (the sides of flat elements) are left out on both sides.
 banners, beds, chests, ender chest, shulker boxes, skulls, decorated pot, conduit, end portal, barrier, the light blocks,
 structure void, moving piston, lava, water, pitcher crop). 50,899 quads compared, 0 differences.
 
-**The whole pack**: 378,568 model references (distinct model, x, y, uvlock) from 54,049 block state files:
+**The whole pack**, with the mods that are inside of other mods: 379,625 distinct model references (model, x, y, uvlock) from 54,054 block
+state files. 1,050 of them name a model that the game's own loader refuses, the others are:
 
 | | model references | share |
 |---|---|---|
-| identical to the game (same quads, corners, texture, texture area) | 329,272 | 87.0% |
+| identical to the game (same quads, corners, texture, texture area) | 328,812 | 86.9% |
 | with a difference | **0** | 0% |
-| approximated by the plugin (the game draws them in code, no usable model) | 1,076 | 0.3% |
-| not comparable (below) | 48,220 | 12.7% |
+| approximated by the plugin (the game draws them in code, no usable model) | 1,584 | 0.4% |
+| not comparable (below) | 48,179 | 12.7% |
 
-11,960,790 quads were compared in the identical ones: **0 differences** in geometry, texture coordinates, texture or number of quads.
+11,898,235 quads were compared in the identical ones: **0 differences** in geometry, texture coordinates, texture or number of quads.
+1,956,841 of these quads have a texture without a file, where the game shows its magenta pattern. 95% of them are furniture of
+BiblioCraft for the wood of mods that are not in the pack.
+
 The not comparable ones are not a result, they are what this check cannot say anything about:
 
-* 21,391 references use a model with a parent that the game's own loader refuses: 26 model files have an element rotation other
-  than 0, ±22.5 or ±45 degrees ("Invalid rotation 7.5 found, only -45/-22.5/0/22.5/45 allowed")
-  and one has a `from` outside the allowed range; all 27 files are from the mod Handcrafted. (1,050 more references name such a model directly; they are left out of the
-  378,568.) In the game these would be missing-model cubes, unless another mod lifts the limit (not checked). The plugin draws them
+* 21,328 references use a model with a parent that the game's own loader refuses, mostly because of an element rotation other
+  than 0, ±22.5 or ±45 degrees ("Invalid rotation 7.5 found, only -45/-22.5/0/22.5/45 allowed").
+  In the game these would be missing-model cubes, unless another mod lifts the limit (not checked). The plugin draws them
   as given.
-* 26,829 references need code of the mod to make their geometry: `fusion:model` (connected textures) 19,646, `amendments:wall_lantern`
-  1,872, `domum_ornamentum:materially_textured` 1,189, `neoforge:obj` 841, the Bibliocraft, Sophisticated Storage, Supplementaries and
-  Immersive Engineering loaders, and about 50 more, mostly with one to a few hundred references each. The plugin draws their plain
-  elements if the model has some, otherwise a cube.
+* 26,851 references have a loader that makes the geometry with code: `fusion:model` (connected textures) 19,646, `amendments:wall_lantern`
+  1,872, `domum_ornamentum:materially_textured` 1,189, `neoforge:obj` 841, and about 80 more. The OBJ models and the connected textures
+  have checks of their own, below. Of the others the plugin draws what is in their files.
+
+**3D models**: `tools/game-oracle` (`MeshBake`) builds OBJ models, `transform` and `visibility` with the loaders of NeoForge 21.1.268. The
+plugin has to join triangles to rectangles, so the quads can not be compared one by one. Instead, 300 rays go through each model, and the
+comparison looks at what they hit: the distance, the texture and the place in it.
+
+| pack | models | less than 1% of the rays differ | no ray differs |
+|---|---|---|---|
+| All the Mods 10 | 752 | 752 | 741 |
+| All the Mons | 270 | 270 | 269 |
+| All the Mods 10 with Cobblemon | 480 | 480 | 479 |
+| Big Chad Guys Plus | 1,463 | 1,463 | 1,463 |
+
+124 models that were made for this test run with the unit tests.
+
+**Signs, chests, beds and shulker boxes**: the 82 shapes and states are compared with the model classes of the game (`EntityShapes`).
+
+**Connected textures**: which of the tiles a face shows is compared with the code of Fusion for all 256 combinations of neighbours in
+four layouts, and with what Athena draws for 360 random surroundings (`tools/athena-oracle`). There is no difference.
 
 What this does not cover is in `tools/game-oracle/README.md`: block state selection, culling, shading and the loaders
 that make geometry by code.
@@ -70,13 +94,11 @@ that make geometry by code.
 
 ## 2. Unit tests
 
-62 tests, run with `tools/run-tests.sh` (plain `javac` and JUnit 4.13.2 from the Gradle distribution; `./gradlew test`
-needs the JUnit dependency from Maven Central, which was not available on the machine, so **`./gradlew test` itself was
-not run**): the golden test, the block state parser (variants, weights, multipart, `when` with lists, negation, `OR`/`AND`),
+125 tests, run by `./gradlew build` with everything from public servers, and by `tools/run-tests.sh` without a connection: the golden test, the block state parser (variants, weights, multipart, `when` with lists, negation, `OR`/`AND`),
 the configuration format, JSON that the game reads but Chunky's parser does not (byte order mark, comments, text after the
 value), model resolution (parents, texture variables, composite, separate transforms, empty, own loader replacing the parent's),
 asset discovery and path safety, settings precedence, the baker (tint guess, sharing of models and quads, a flat texture area,
-uvlock turns). Changing three of the behaviours on purpose (path safety, negation in `when`, the default of `autoDetect`) made
+uvlock turns). Since 0.2.0 also parts outside of the cell, light levels, materials, connected textures, signs, fluids and 3D models. Changing three of the behaviours on purpose (path safety, negation in `when`, the default of `autoDetect`) made
 4 tests fail, and the new test for flat texture areas fails with the old code: the tests do check what they say.
 
 ## 3. Rendered pictures
@@ -117,6 +139,12 @@ not provided at all (blocks without a model, and `minecraft:` names that Chunky 
 2 GB heap and no cache resets; the heap that is still in use at the end is 1.2 GB, for the whole pack. (Before the quads were shared
 the same run needed more than 4 GB.)
 
+**A large world** (2,858 chunks, 0.2.0): loading it and rendering a few samples took 27.9 seconds with the plugin and 28.2 seconds without it,
+with at most 1.5 and 1.8 GB of memory in use. So the plugin makes no difference that can be measured there.
+
+**Lamps**: in a scene at night with 24 lamps of mods the light levels of 18 were found. The other six are weaker than the lamps next to
+them, which is the known limit of this method.
+
 ## 5. The user interface
 
 Run on a virtual display (Xvfb, software rendering), not on the user's screen:
@@ -127,6 +155,10 @@ Run on a virtual display (Xvfb, software rendering), not on the user's screen:
 * The tab on its own, driven in code like a user would: a fresh scene, a scene with a world (the mods next to it are found and counted),
   turning the detection off and listing paths (the scene's `additionalData` has them afterwards), saving them as the default (the
   settings of Chunky have them afterwards), opening the list of blocks that are not drawn exactly.
+
+* With 0.2.0, a program opened a saved scene in the real window and clicked through it: the blocks of mods in the scene are in the list of
+  the *Materials* tab (this did not work at first and was fixed), the switch for the light changes the setting in the scene, and a render on
+  the GPU in this window looks the same as one by Chunky's own renderer.
 
 **Not verified**: the file and folder dialogs (they cannot be driven without a window manager), the *Reload chunks* button with a
 real scene, how the list of problem blocks fills while chunks load in a real session, and anything on Windows or macOS.
@@ -146,27 +178,15 @@ real scene, how the list of problem blocks fills while chunks load in a real ses
 
 ## 7. Rendering on the GPU
 
-A synthetic world with 315 mod blocks on a flat floor (default block states) was rendered with Chunky's own path tracer and with
-[chunky-opencl-parity](https://github.com/ads103/chunky-opencl-parity), at 960x540 with 32 samples per pixel. 225 of the block names
-were drawn at random from all names of the pack that have geometry. 45 were chosen because layers of their models are in the same
-plane, 45 because their models reach out of the cell of the block. In the views from above, every block was compared on its own: the
-images are blurred a little to suppress noise, and a block counts as different when the mean error is above 0.012 and more than twice
-that of two renders by Chunky itself (their median is 0.004).
+514 blocks of 88 mods were rendered with Chunky's own path tracer and with
+[chunky-opencl-parity](https://github.com/ads103/chunky-opencl-parity) 0.5.0. The images were compared area by area: the mean difference of
+the color in tiles of 24 x 24 pixels, on a scale from 0 to 1. A difference of 0.02 is hard to see.
 
-| | random blocks (225) | same plane (70) | outside of the cell (69) |
-|---|---|---|---|
-| before the changes below | 15 differ | 14 | 21 |
-| both plugins changed | **1** | **0** | **0** |
+* 315 blocks in their default state on a flat floor, seen from above. 225 of the names were drawn at random from all names of the pack that
+  have geometry, 45 were chosen because layers of their models are in the same plane, 45 because their models reach out of the
+  cell of the block. Here every block was compared on its own: a block counts as different if the mean error is above 0.012 and more than
+  twice that of two renders by Chunky itself. **No block differs.** With 0.1.0 and release 0.4.1 it was one.
+* 21 images of 3D models, connected textures, signs, chests, beds, shulker boxes, fluids, dyed blocks and full blocks from all sides, two of
+  unknown blocks, two of blocks that reach far out of their cell, and one of 24 lamps at night. No tile is over 0.02, the worst one is 0.0169.
 
-The last two columns count all blocks with that property, including those among the random ones. The changes:
-
-* This plugin gives the quads of a model to the renderer in reverse order. The OpenCL plugin keeps the first of two quads at the same
-  distance, the game shows the last. The images of Chunky's own renderer are the same as before (0 of 315 blocks differ).
-* The OpenCL plugin leaves out what is outside of the cell of the block, as Chunky does. It does this since its release 0.4.1. With
-  release 0.4.0 and this version of Mod Blocks, 7 of the 225 random blocks differ.
-
-The same pages seen at an angle were only compared as whole images. There, 0.12% to 1.62% of the pixels differed noticeably before the
-changes, and less than 0.06% after them (two renders by Chunky itself: about 0.02%).
-
-**Not verified**: other GPUs than one AMD card (`gfx1100`, Linux), other block states than the default ones, why
-`twilightforest:pink_force_field` differs, and the original chunky-opencl plugin.
+**Not verified**: other GPUs than one AMD card (`gfx1100`, Linux), and the original chunky-opencl plugin with this version.

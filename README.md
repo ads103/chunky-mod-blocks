@@ -3,23 +3,23 @@
 A plugin for [Chunky](https://github.com/chunky-dev/chunky) 2.5 (snapshot) that renders the blocks that
 Minecraft mods add to a world. Chunky only knows the blocks of vanilla Minecraft and draws every other
 block as a "?" (unknown block). With this plugin the blocks are built from what the mods ship: the
-block states, the JSON models and the textures in the mod jars.
+block states, the models and the textures in the mod jars. It has no list of mods or blocks: it reads the files of
+whatever mods you have.
 
 ![Machines from Mekanism, Powah, Applied Energistics 2, Create, Ender IO and other mods, rendered in Chunky](docs/images/machines.png)
 
 > ### This plugin was built by Claude Code
 > All of the code, tests and documentation in this repository was written by
 > [Claude Code](https://claude.com/claude-code), Anthropic's AI coding agent (models: Claude Sonnet 5.5, and Claude
-> Opus 5.6 for the work on GPU rendering), at the request of [ads103](https://github.com/ads103). It is not affiliated
+> Opus 5.6 for the work after 0.1.0 and on GPU rendering), at the request of [ads103](https://github.com/ads103). It is not affiliated
 > with or endorsed by the Chunky project, Mojang, or the authors of any mod.
 >
 > Claude Code checked its work against the game's own code and by comparing renders (see
 > [How it was checked](#how-it-was-checked)). Apart from that, the result has only had brief manual testing so far.
 > Expect bugs.
 
-It was made and tested with Minecraft **1.21.1 on NeoForge** (the All the Mods 10 pack). It does not use
-anything from Forge or NeoForge themselves, only the resource files in the jars, so mods for other
-loaders that keep to the same file layout should work as well — but that is not tested.
+It was made for Minecraft **1.21.1 on NeoForge** (the All the Mods 10 pack), and also tested with the files of packs for
+**Forge 1.20.1** and **Fabric 1.20.1**. It does not use anything from the mod loaders themselves, only the files in the jars.
 
 Chunky 2.5 needs no change: the plugin only uses its public plugin API. The few places where Chunky
 itself gets in the way are listed in `docs/chunky-core-issues.md` (see "Chunky itself" below).
@@ -41,6 +41,15 @@ Eternal Starlight, The Undergarden):
 
 ![A garden with altars and flowers](docs/images/garden.png)
 
+3D models (Create, Immersive Engineering, XyCraft, Neo Vitae), connected textures on the wall, the floor and the window
+(Rechiseled, Chipped), signs, chests, a shulker box, a fluid, and glass in the colors of the dyes (Ender IO):
+
+![A workshop with big wheels](docs/images/workshop.png)
+
+Lamps give off as much light as in the world:
+
+![A courtyard at night with lamps in several colors](docs/images/night.png)
+
 The scenes were made for this page, with blocks from the All the Mods 10 pack. The images with the plugin were rendered on
 the GPU (see [Rendering on the GPU](#rendering-on-the-gpu)), the one without it with Chunky's own renderer. No mod files
 are part of this repository or of the plugin: it reads them from your own `mods` folder.
@@ -54,7 +63,7 @@ are part of this repository or of the plugin: it reads them from your own `mods`
    the name of the jar to the `plugins` list:
 
    ```json
-   "plugins": ["chunky-mod-blocks-0.1.0.jar"]
+   "plugins": ["chunky-mod-blocks-0.2.0.jar"]
    ```
 4. Start Chunky, open the world and load the chunks as usual.
 
@@ -65,6 +74,9 @@ Chunky comparing the version names for equality, every plugin gets it on a snaps
 
 If the mods are in the game folder next to the world (`<game folder>/saves/<world>`), that is all. The
 plugin finds them (see below) and the blocks appear.
+
+If you have used 0.1.0: remove its jar and change the name in `chunky.json`. Load the chunks of old scenes again (*Reload chunks* in
+the *Mod blocks* tab), because much of what is new is found out while chunks are loaded.
 
 ## Telling the plugin where the mods are
 
@@ -82,94 +94,94 @@ The plugin looks for assets in this order, and stops at the first that applies:
 
    ```json
    "additionalData": {
-     "modBlocks": { "autoDetect": true, "paths": ["/home/me/mods", "/home/me/extra/mod.jar"] }
+     "modBlocks": { "autoDetect": true, "paths": ["/home/me/mods", "/home/me/extra/mod.jar"], "light": true }
    }
    ```
    `paths` can name a folder with jars (a `mods` folder), a single jar, or a folder that is a resource
-   pack (it has an `assets` folder).
+   pack (it has an `assets` folder). `light` is the switch *Blocks give off as much light as in the world*.
 3. **The default settings** of Chunky (`~/.chunky/chunky.json`, key `modBlocks`, same format).
 4. **Automatic detection**: if the world is in `<game folder>/saves/<world>`, the plugin uses the
-   `mods` folder of the game folder, `kubejs`, and the folders in `dynamic-resource-pack-cache/` (they
-   contain textures that other mods generate at start-up).
+   `mods` folder of the game folder, `kubejs`, the folders in `dynamic-resource-pack-cache/` (they
+   contain textures that other mods generate at start-up), and the packs that Open Loader, Paxi and Global Packs load.
 
 Paths that are given on the command line with `-Dchunky.modblocks.paths=/path/to/mods:/other/mod.jar`
 are added to the result in every case. That is the only way that works with the headless
 `-render` option without a scene file that has the setting.
 
 The vanilla textures and models that mod models refer to come from the Minecraft jar that Chunky uses
-(if Chunky has resource packs loaded, the plugin uses them for the `minecraft:` textures too).
+(if Chunky has resource packs loaded, the plugin uses them for the `minecraft:` textures too). Resource packs that are
+enabled in Chunky can also change the look of mods. The ones that are enabled in the game are not used by themselves, add them in
+Chunky.
 
 ## Rendering on the GPU
 
 The plugin works together with [chunky-opencl-parity](https://github.com/ads103/chunky-opencl-parity), a fork of
 Chunky's OpenCL plugin. Install both and select `ChunkyCL` as the renderer of the scene.
 
-**Use its [release 0.4.1](https://github.com/ads103/chunky-opencl-parity/releases) or newer.** Release 0.4.0 also draws the parts of a model
-that reach out of the block's cell, which Chunky's own renderer leaves out, so some blocks look different (7 of 225
-randomly chosen blocks in the test below). The original OpenCL plugin has the same code there, but was not tested with
-this plugin.
+**Use its [release 0.5.0](https://github.com/ads103/chunky-opencl-parity/releases) or newer.** Older releases draw some blocks
+differently than Chunky's own renderer (see its README), and are much slower.
 
-With the current versions of both, 314 of 315 test blocks look the same on the GPU as with Chunky's own renderer, up to the
-noise of the renders. 225 of them were chosen at random, 90 because their models have the shapes that had caused
-differences. The one that differs is `twilightforest:pink_force_field` (many translucent layers), which is darker in the
-middle on the GPU; the reason is not known. This was tested on one AMD GPU on Linux, with every block in its default
-state. Details in `docs/verification.md`.
+With the current versions of both, blocks look the same on the GPU as with Chunky's own renderer, up to the noise of the renders. This
+was tested with 514 blocks of 88 mods, on one AMD GPU on Linux. Details in `docs/verification.md`.
 
 ## What it does
 
-* Reads `assets/<mod>/blockstates/*.json`: `variants` (with weights), `multipart` and `when` clauses with
-  `|` (or) and `OR`/`AND` lists.
-* Reads `assets/<mod>/models/**/*.json` with `parent` chains, texture variables, elements, element and face
-  rotation (including the 22.5° and 45° rescaling), `uvlock`, per-face `uv` and `rotation`, `cullface`, `tintindex`,
-  flat elements, and `x`/`y` block rotation. The result is built the way Minecraft builds it
-  (`FaceBakery`) and was compared with it (see "How it was checked").
-* Understands the model loaders that only combine other models (`neoforge:composite`, `forge:composite`,
-  separate transforms, empty).
-* Transparent and cut-out textures work. Blocks that fill their cell completely are marked opaque and
-  solid so Chunky leaves out what is completely enclosed. Parts of a model that are outside the cell of
-  the block are not drawn (Chunky draws a block only inside its cell). Where two quads are in the same
-  plane the one that comes later in the model wins, as in the game.
-* Animated textures show the first frame. Tints: faces with a tint index that look like grass or foliage
-  (by the name of the block or the texture) get Chunky's biome grass or foliage color, other tint indices
-  are drawn untinted, a constant color in the model is applied.
-* The jars are read when the blocks of the scene need them. Equal quads are shared between models: baking every
-  block state of a 494-mod pack (611,452 states) takes about 1.2 GB of heap and finishes with a 2 GB heap; a
-  world only bakes the blocks it contains.
+**Shapes**
 
-## What it does not do (yet)
+* Block states with `variants` and `multipart`, and JSON models with everything that the game reads from them. The result is built the
+  way Minecraft builds it and was compared with it (see [How it was checked](#how-it-was-checked)).
+* 3D models in OBJ files, and `transform`, `visibility` and combined models (`composite`, `separate_transforms`) of Forge, NeoForge and
+  Fabric's Porting Library.
+* Models that reach out of the cell of their block, like the back of a chair or a water wheel. Chunky itself can't draw these parts.
+* Blocks that the game draws with code, if mods use the code of the game for them: signs with their text, chests, beds, shulker boxes
+  and fluids.
+* Models for a loader that the plugin does not know: it draws what their files contain or name (other models, textures).
 
-* **Forge is not the same as NeoForge**: the target is NeoForge on Minecraft 1.21.x. Older Forge
-  versions with different file layouts (`blockstates` in other folders, `.mcmeta` quirks) are untested.
-* Blocks that a mod draws with code instead of a JSON model (**block entity renderers**: chests, signs,
-  tanks with moving fluid, pipes with connections drawn by the mod, ...) are drawn as the model the
-  block state names, which is often empty or only the particle texture; the plugin then draws a cube
-  with the particle texture so that the block is at least visible. The log says once for each
-  block that this was done.
-* Blocks whose model is empty (no elements and no particle texture, like the model of air) are **not drawn**.
-  For vanilla that is right (air, barrier, light blocks), for mods it means that the shape is probably made by
-  the mod's code. In the test pack (All the Mods 10) 157 of 52,890 block names have no state that draws
-  anything, for example the AE2 cable bus, drive and quartz glass (the model file of the drive is just `{}`),
-  all 44 Copycats+ blocks and 72 Modern Industrialization blocks. The log says "has no geometry" for them.
-* Model loaders that make geometry from other formats or by code (OBJ, glTF, Geckolib, models made by
-  code, connected textures, fluid containers, ...) are not supported. Such blocks use the plain elements of
-  the model if there are any, otherwise a cube. About 7% of the model references of the test pack have
-  such a loader (most of them `fusion:model`, connected textures, which show their unconnected look).
-* The `transform` of a model (a rotation or shift of the whole model, 4 models and 55 composite children
-  in the test pack) is not applied. Item display transforms (`display`) do not matter for blocks.
-* Mod **fluids** are drawn as full cubes with the particle texture of their model (mostly what the mod names
-  as the fluid's texture, not checked for every fluid): Chunky has no model for custom fluids, so there are no
-  levels, no flow and no waves.
-* Variants with weights: the game picks one of them by a random number per position, Chunky has one model per
-  block state, so the plugin uses the one with the highest weight (the first on ties).
-* No emission: glowing blocks (torches, lamps, ...) render as normal blocks.
-* Tints: other than grass and foliage, and colors that a mod computes in code, are not known and the
-  block is drawn untinted.
-* Entities (mobs, items in frames, mod entities) are not part of this plugin.
-* Element rotations by angles other than 0, ±22.5 and ±45 degrees: the model loader of NeoForge 21.1.268 refuses
-  them (the game's own code, run by `tools/game-oracle`, says "only -45/-22.5/0/22.5/45 allowed"), but about
-  1,000 model references in the test pack use them (all from the mod Handcrafted), so they can only work in
-  the game if another mod lifts that limit (not checked). The plugin rotates by the given angle. Those models
-  are not compared with the game.
+**Textures and colors**
+
+* Textures that connect to the blocks next to them, in the formats of Fusion, Athena and CTM. Many mods use one of these.
+* Transparent and translucent textures. The faces between two blocks of the same glass are left out, like in the game.
+* Grass and foliage get the color of the biome. Blocks in the colors of the dyes that only have a gray texture get the color that is in
+  their name.
+
+**Light and materials**
+
+* Lamps give off as much light as they do in the world. That is in the code of a mod, but the light that the game saved in the world tells
+  it too. It can be switched off.
+* The blocks of mods in the scene are in the list of Chunky's *Materials* tab, where you can make them glow, shine or reflect.
+
+It reads the files that a world needs, not all of the pack. For a world with 2,858 chunks Chunky needed about 28 seconds and the same
+amount of memory with and without the plugin.
+
+## How much of a pack that is
+
+This is the share of the blocks for which the plugin finds all of the shape and the textures in the files of five packs:
+
+| Pack | Loader | Blocks | 0.1.0 | 0.2.0 |
+|---|---|---:|---:|---:|
+| All the Mods 10 | NeoForge 1.21.1 | 52,890 | 84.6% | 87.3% |
+| All the Mons | NeoForge 1.21.1 | 32,261 | 92.0% | 95.9% |
+| All the Mods 10 with Cobblemon | NeoForge 1.21.1 | 47,198 | 85.1% | 89.6% |
+| Better MC 4 | Forge 1.20.1 | 14,289 | 95.2% | 98.3% |
+| Big Chad Guys Plus | Fabric 1.20.1 | 15,574 | 95.0% | 98.5% |
+
+It is a count of a program that looks at the files, not of blocks that were compared with the game by eye. About 3,900 of the 6,700
+blocks that are missing in All the Mods 10 are furniture for the wood of mods that are not in the pack, so their textures do not exist.
+
+## What it does not do
+
+* **Shapes that only exist in the code of a mod**: pipes and cables with their connections, tanks with their content, moving parts, and
+  animated models (GeckoLib). You see the model that the files have for the block, or a cube with its texture. If there is
+  neither, nothing is drawn. The *Mod blocks* tab and the log list these blocks.
+* **Colors from the code of a mod** are not known. Those of dyed blocks are guessed from their names and can be a bit different or
+  wrong, all others are left out, so the block has the color of its texture.
+* **Light** is only found where the light of a block is brighter than what comes from the blocks around it. A dim lamp that always stands
+  next to brighter ones stays dark. Set it in the *Materials* tab.
+* If a model is chosen at random in the game, the most common one is used at all places.
+* Chunky's own renderer draws only the first of several see-through layers in a block.
+* Animated textures show the first picture. Fluids have no waves.
+* Mobs, items in frames and other entities of mods are not drawn.
+* Forge before 1.20.1 and Minecraft versions after 1.21.1 are not tested.
 
 ## Known risk without a fix in Chunky
 
@@ -184,46 +196,30 @@ existing key with a new object, which is safe). A fix for Chunky is prepared, se
 
 This is not a guess about how Minecraft draws blocks, the baking is compared with Minecraft's own code.
 
-* **Golden test** (`./gradlew test`, or the offline runner described below): the geometry and texture
-  coordinates that this plugin bakes for 352 combinations of model, rotation and `uvlock`
-  are compared with the quads that the real game classes (`FaceBakery`, from the NeoForge client jar)
-  produce for the same files. `src/test/resources/golden/` holds the generated test pack and the
-  game's quads. They were made with `tools/game-oracle`, which is the program that runs the
-  game's code without the game.
-* **Vanilla**: the same comparison over all 5,163 distinct model references of all 1,062 blockstate files of
-  Minecraft 1.21.1: 5,092 are identical, none differs, 71 are drawn by code in the game
-  (signs, banners, beds, chests, shulker boxes, skulls, ...) and approximated by the plugin.
-* **A whole mod pack** (All the Mods 10, 494 mod jars): 378,568 model references baked by the game and by
-  the plugin: 329,272 are identical (11,960,790 quads), none differs. The rest is what the check cannot
-  say anything about: 21,391 use a model that the game's own loader refuses (element rotations that
-  are not 0, ±22.5 or ±45 degrees), 26,829 need code of the mod (connected textures, OBJ models, ...) and
-  1,076 are drawn by code in the game. Details in `docs/verification.md`.
-* **Renders**: scenes with vanilla blocks drawn once with Chunky's own models and once with the plugin's
-  models from the vanilla JSON files differ by noise plus a small excess (mean error per pixel 0.012 to
-  0.015, two renders of Chunky's own models differ by 0.008 to 0.012). The excess is in blocks where
-  Chunky's built-in model is not the game's model (logs, chains, amethyst clusters, levers, looked at
-  one by one). Not every differing tile was classified.
-* **CPU and GPU**: renders of 315 mod blocks with Chunky's own renderer and with the OpenCL plugin, see
-  [Rendering on the GPU](#rendering-on-the-gpu).
-* Unit tests for state selection, the config format, JSON cleanup, asset discovery, and settings
-  precedence.
+* **A whole mod pack** (All the Mods 10, 494 jars and the mods inside of them): 378,575 model references were built by the game and by the
+  plugin. 328,812 are identical (11.9 million faces), **none differs**. For the rest the game's code has no result to compare with: 48,179
+  need the code of a mod or are refused by the game, and 1,584 are drawn by code in the game.
+* **Minecraft itself**: of 5,163 model references 5,092 are identical, none differs, and 71 are drawn by code in the game.
+* **3D models** against the code of NeoForge: 300 rays at each of the 2,965 models of four packs. In each model less than 1% of the rays
+  see something else, in 2,952 models none.
+* **Signs, chests, beds and shulker boxes**: all 82 shapes are the same as in the game.
+* **Connected textures**: all 256 combinations of neighbours against Fusion, 360 random surroundings against Athena.
+* **CPU and GPU**: 514 blocks of 88 mods, see [Rendering on the GPU](#rendering-on-the-gpu).
+* 125 automatic tests, among them parts of the comparisons above. GitHub runs them after each change.
 
-Not checked: Windows and macOS (only Linux was used), long GUI sessions, worlds that use a different
-mod loader, Minecraft versions other than 1.21.1. See `docs/verification.md`.
+Not checked: Windows and macOS (only Linux was used), long sessions in the user interface, and pictures next to screenshots of the
+game. For the packs of Forge and Fabric only the files were checked, not worlds that were made with them. See
+`docs/verification.md`.
 
 ## Building and testing
 
 ```
-./gradlew jar          # build/libs/chunky-mod-blocks-<version>.jar
-./gradlew test         # needs the JUnit dependency from Maven Central
+./gradlew build        # build/libs/chunky-mod-blocks-<version>.jar, and runs all tests
 ```
 
-The build gets `chunky-core` (`2.5.0-SNAPSHOT`) from `https://repo.lemaik.de/` (as `provided`, it is not part of
-the jar) and JUnit for the tests from Maven Central.
-
-When the test dependency cannot be downloaded (offline), `tools/run-tests.sh` compiles and runs the
-tests with a plain `javac` and the JUnit jar that Gradle itself ships. See the comments in the script for
-what it needs.
+It needs JDK 17. Gradle downloads Chunky (snapshot `2.5.0-SNAPSHOT.495.g5acb6c2`, only to compile against, it is not part of the jar)
+from `https://repo.lemaik.de/` and JUnit from Maven Central. Without a connection, `tools/run-tests.sh` runs the tests with the JUnit
+that comes with Gradle.
 
 ### Checking against the game yourself
 
