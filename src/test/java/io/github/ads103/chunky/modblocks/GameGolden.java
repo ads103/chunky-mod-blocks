@@ -77,6 +77,8 @@ public final class GameGolden {
     public int geometryMismatches;
     public int uvMismatches;
     public int textureMismatches;
+    /** Quads whose texture is not in the files. The game draws them magenta, the baker with another texture. */
+    public int withoutTexture;
     /** What differed -> how often. */
     public final Map<String, Integer> kinds = new TreeMap<>();
     public final Map<String, String> examples = new HashMap<>();
@@ -103,6 +105,7 @@ public final class GameGolden {
       }
       sb.append(String.format("quads compared: %d, count mismatches: %d, geometry: %d, uv: %d, texture: %d%n",
         quads, countMismatches, geometryMismatches, uvMismatches, textureMismatches));
+      sb.append(String.format("quads without a texture in the files, only their shape was compared: %d%n", withoutTexture));
       for (Map.Entry<String, Integer> e : kinds.entrySet()) {
         sb.append(String.format("%6d  %-50s e.g. %s [%d models]%n", e.getValue(), e.getKey(),
           examples.get(e.getKey()), models.get(e.getKey()).size()));
@@ -252,7 +255,10 @@ public final class GameGolden {
       problem = true;
     }
     Texture expected = ModTextures.get(ResourceLocation.parse(texture));
-    if (baked.textures.get(i) != expected) {
+    if (expected == ModTextures.MISSING) {
+      report.withoutTexture++;
+    } else if (baked.textures.get(i).getBitmap() != expected.getBitmap()) {
+      // (A texture that goes on in other blocks has the image for a block that stands alone.)
       report.textureMismatches++;
       report.note("TEXTURE", reference, "quad " + i + " should use " + texture);
       problem = true;

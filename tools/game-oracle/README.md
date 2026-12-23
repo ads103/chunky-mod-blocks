@@ -35,6 +35,7 @@ MINECRAFT_JAR=/path/to/client-1.21.1.jar tools/compare-with-game.sh out.jsonl /p
 
 `bake.sh` takes jars and folders that contain an `assets` folder, a mods folder is not expanded
 (give the jars, the shell does it: `mods/*.jar`; names with spaces are fine when the shell expands them).
+Mods can contain other mods as jars. Both programs read these too, after the mods that are installed themselves.
 `compare-with-game.sh` takes the same things as the plugin's "More mods" list (a mods folder, jars, folders).
 The sources must be the same for both, or the comparison shows the differences between them.
 
@@ -94,6 +95,9 @@ Not covered:
 
 * Block state selection (which variant a state gets), `multipart` `when` clauses, weights: the program bakes every
   model reference of every block state file, whichever state uses it. These parts are covered by unit tests.
+* The entries `transform` and `visibility` of NeoForge: these models are marked, `MeshBake` is for them.
+* A texture that has no file. The game draws magenta there, the plugin the texture for the particles of the block.
+  Only the shape of such a quad is compared, the last line of the result says how many there are.
 * Culling, ambient occlusion, shading, render types, item models, anything about how the quads are drawn.
 * **Model loaders**: `neoforge:composite` (each child is baked as a model of its own with its own textures, like
   NeoForge's `CompositeModel` does), `neoforge:separate_transforms` (the `base` model) and `neoforge:empty` are
@@ -108,7 +112,7 @@ Not covered:
   model is skipped in the dump, a model that has it as a parent is marked as above. The plugin accepts such models
   and rotates by the given angle, so these are the models where plugin and game are known to differ. In the
   ATM10 pack that is 26 model files with a rotation and one with a `from`, all from the mod Handcrafted: 1,050 model references
-  are skipped (379,618 distinct references in all) and 21,391 more are marked.
+  are skipped (379,625 distinct references in all) and 21,328 more are marked.
 
 ## Files
 

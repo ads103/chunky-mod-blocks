@@ -25,6 +25,7 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.function.Function;
 import java.util.zip.ZipEntry;
@@ -35,7 +36,7 @@ import java.util.zip.ZipFile;
  * writes the resulting quads, so that they can be compared with the output of the Mod Blocks baker.
  *
  * usage: GameBake <out.jsonl> <source>...      a source is a jar or a directory with an assets folder
- * With -Dprobe=1 only a self test is printed.
+ * With -Dpart=0/3 only the first third of the models is baked, to do this with several processes.
  */
 public class GameBake {
   /** Sprite that maps texture coordinates to themselves (in 1/16 of the sprite) and does not shrink. */
@@ -61,15 +62,31 @@ public class GameBake {
   }
 
   static sun.misc.Unsafe unsafe;
-  static final List<Object[]> sources = new ArrayList<>(); // {ZipFile|File}
   static final Map<String, Object> index = new HashMap<>(); // path -> ZipFile or File
 
   static boolean isUsed(String file) {
     return file.startsWith("assets/") && (file.endsWith(".json") || file.endsWith(".obj") || file.endsWith(".mtl"));
   }
 
-  static void addSource(String path) throws IOException {
-    File f = new File(path);
+  /**
+   * Mods can contain other mods as jars, for the game these are mods like the others. Here they come after those that
+   * are installed themselves, and before the last source, which is the game.
+   *
+   * @param args The sources, after the name of the output
+   */
+  static void addSources(String[] args) throws IOException {
+    List<File> nested = new ArrayList<>();
+    for (int i = 1; i < args.length - 1; i++) {
+      addSource(new File(args[i]), nested);
+    }
+    for (int i = 0; i < nested.size(); i++) {
+      addSource(nested.get(i), nested);
+    }
+    addSource(new File(args[args.length - 1]), new ArrayList<>());
+  }
+
+  /** @param nested Gets the jars that are in this one */
+  private static void addSource(File f, List<File> nested) throws IOException {
     if (f.isDirectory()) {
       Path root = f.toPath();
       try (var walk = Files.walk(root)) {
@@ -89,10 +106,17 @@ public class GameBake {
           String n = e.getName();
           if (isUsed(n)) {
             index.putIfAbsent(n, zip);
+          } else if (n.endsWith(".jar")) {
+            File copy = File.createTempFile("game-oracle", ".jar");
+            copy.deleteOnExit();
+            try (InputStream in = zip.getInputStream(e)) {
+              Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            nested.add(copy);
           }
         }
       } catch (IOException e) {
-        System.err.println("skipping " + path + ": " + e);
+        System.err.println("skipping " + f + ": " + e);
       }
     }
   }
@@ -281,6 +305,13 @@ public class GameBake {
       return null;
     }
 
+    if (unverifiable[0] == null) {
+      JsonObject reference = new JsonObject();
+      reference.addProperty("parent", modelId);
+      if (MeshBake.needsLoader(reference, 0)) {
+        unverifiable[0] = "transform or visibility (see MeshBake)";
+      }
+    }
     if (unverifiable[0] == null && (broken(model) || parts.stream().anyMatch(GameBake::broken))) {
       unverifiable[0] = "a parent that the game can not load";
     }
@@ -371,9 +402,7 @@ public class GameBake {
     unsafe = (sun.misc.Unsafe) f.get(null);
     sprite = (TextureAtlasSprite) unsafe.allocateInstance(StubSprite.class);
 
-    for (int i = 1; i < args.length; i++) {
-      addSource(args[i]);
-    }
+    addSources(args);
 
     // block states -> distinct (model, x, y, uvlock)
     Set<String> tuples = new TreeSet<>();
@@ -405,9 +434,13 @@ public class GameBake {
     }
     System.err.println("block state files: " + stateFiles + ", distinct model references: " + tuples.size());
 
+    String[] part = System.getProperty("part", "0/1").split("/");
+    int number = Integer.parseInt(part[0]), parts = Integer.parseInt(part[1]);
+    List<String> all = new ArrayList<>(tuples);
+
     int done = 0, skipped = 0;
     try (BufferedWriter out = Files.newBufferedWriter(Path.of(args[0]), StandardCharsets.UTF_8)) {
-      for (String t : tuples) {
+      for (String t : all.subList(all.size() * number / parts, all.size() * (number + 1) / parts)) {
         String[] p = t.split("\\|");
         String line = bake(p[0], Integer.parseInt(p[1]), Integer.parseInt(p[2]), Boolean.parseBoolean(p[3]));
         if (line == null) {

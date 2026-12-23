@@ -199,9 +199,7 @@ public class MeshBake {
     Field unsafe = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
     unsafe.setAccessible(true);
     GameBake.unsafe = (sun.misc.Unsafe) unsafe.get(null);
-    for (int i = 1; i < args.length; i++) {
-      GameBake.addSource(args[i]);
-    }
+    GameBake.addSources(args);
     Minecraft.files = (ResourceManager) Proxy.newProxyInstance(MeshBake.class.getClassLoader(), new Class<?>[] {ResourceManager.class},
       (proxy, method, arguments) -> {
         if (!method.getName().equals("getResource")) {
