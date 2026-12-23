@@ -48,6 +48,12 @@ public final class ModBaker {
     /** What is wrong with the model, to be logged after the name of the block, or null. */
     private String problem = null;
 
+    public void add(Quad quad, Texture texture, Tint tint) {
+      quads.add(quad);
+      textures.add(texture);
+      tints.add(tint);
+    }
+
     public void addAll(Baked other) {
       quads.addAll(other.quads);
       textures.addAll(other.textures);
@@ -65,6 +71,8 @@ public final class ModBaker {
    * models can share them. This takes the memory that a big pack needs from 4.7 GB to 1.3 GB.
    */
   private static final Map<QuadKey, Quad> quads = new ConcurrentHashMap<>();
+  /** The models of a block state together, by the models. Many block states have the same models. */
+  private static final Map<List<Baked>, ModelCells> cells = new ConcurrentHashMap<>();
 
   private ModBaker() {
   }
@@ -72,6 +80,7 @@ public final class ModBaker {
   public static void reset() {
     cache.clear();
     quads.clear();
+    cells.clear();
   }
 
   /** The values that make a quad (the baker only makes single sided quads), for finding equal ones. */
@@ -94,9 +103,26 @@ public final class ModBaker {
     }
   }
 
-  private static Quad shared(Quad quad) {
+  /** @return An equal quad that was seen before, or this one */
+  static Quad shared(Quad quad) {
     Quad previous = quads.putIfAbsent(new QuadKey(quad), quad);
     return previous != null ? previous : quad;
+  }
+
+  /**
+   * Put the models of a block state together and sort the quads by the cell that they are in.
+   *
+   * @param models Results of {@link #bake}
+   */
+  static ModelCells combine(List<Baked> models) {
+    return cells.computeIfAbsent(models, key -> {
+      if (key.size() == 1) {
+        return ModelCells.split(key.get(0));
+      }
+      Baked all = new Baked();
+      key.forEach(all::addAll);
+      return ModelCells.split(all);
+    });
   }
 
   /**
@@ -168,9 +194,7 @@ public final class ModBaker {
 
   private static void addCube(Baked baked, Texture texture) {
     for (Quad quad : QuadModel.FULL_BLOCK_QUADS) {
-      baked.quads.add(quad);
-      baked.textures.add(texture);
-      baked.tints.add(Tint.NONE);
+      baked.add(quad, texture, Tint.NONE);
     }
     baked.fullOpaqueCube = ModTextures.isOpaque(texture);
   }
@@ -210,9 +234,7 @@ public final class ModBaker {
       faces++;
       opaqueFaces &= ModTextures.isOpaque(texture);
 
-      baked.quads.add(shared(quad));
-      baked.textures.add(texture);
-      baked.tints.add(tintFor(tintHint, textureName, face));
+      baked.add(shared(quad), texture, tintFor(tintHint, textureName, face));
     }
     if (element.isFullCube() && faces == 6 && opaqueFaces) {
       baked.fullOpaqueCube = true;

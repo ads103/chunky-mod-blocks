@@ -18,35 +18,60 @@
 package io.github.ads103.chunky.modblocks;
 
 import se.llbit.chunky.block.AbstractModelBlock;
+import se.llbit.chunky.entity.Entity;
 import se.llbit.chunky.model.QuadModel;
 import se.llbit.chunky.model.Tint;
 import se.llbit.chunky.renderer.scene.Scene;
 import se.llbit.chunky.resources.Texture;
 import se.llbit.math.Quad;
 import se.llbit.math.Ray;
+import se.llbit.math.Vector3;
+import se.llbit.nbt.Tag;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 
 /**
  * A block of a mod that is drawn with the models of its block state file.
  */
 public class ModBlock extends AbstractModelBlock {
+  /** Is told where the blocks of a scene are while Chunky loads them. */
+  interface PlacementListener {
+    /**
+     * Called each time Chunky puts the block into the scene.
+     *
+     * @param position Position in the world
+     * @return Entities to add to the scene
+     */
+    Collection<Entity> onPlaced(ModBlock block, Vector3 position);
+  }
+
   private final String description;
   private final boolean approximated;
+  private final ModelCells cells;
+  private final Tag tag;
+  private final PlacementListener listener;
 
-  public ModBlock(String name, ModBaker.Baked baked, String description) {
-    super(name, baked.textures.isEmpty() ? ModTextures.MISSING : baked.textures.get(0));
+  /**
+   * @param tag      The tag of the block in the world. May be null if the block is not placed.
+   * @param listener May be null
+   */
+  ModBlock(String name, ModelCells cells, String description, Tag tag, PlacementListener listener) {
+    super(name, cells.own().textures.isEmpty() ? ModTextures.MISSING : cells.own().textures.get(0));
     this.description = description;
-    this.approximated = baked.approximated;
-    this.model = new Model(baked);
-    if (baked.fullOpaqueCube) {
+    this.approximated = cells.own().approximated;
+    this.cells = cells;
+    this.tag = tag;
+    this.listener = listener;
+    this.model = cells.model();
+    if (cells.own().fullOpaqueCube) {
       // The block fills its cell and light can not pass through it. Chunky uses this to not
       // render blocks that are completely enclosed.
       opaque = true;
       solid = true;
     }
-    if (baked.quads.isEmpty()) {
+    if (cells.own().quads.isEmpty()) {
       // Nothing is drawn (for example a multipart block without any matching part).
       invisible = true;
     }
@@ -63,6 +88,34 @@ public class ModBlock extends AbstractModelBlock {
    */
   public boolean isApproximated() {
     return approximated;
+  }
+
+  /** @return The model of the block, including what is outside of its cell. */
+  ModelCells cells() {
+    return cells;
+  }
+
+  /** @return The tag that this block was made from */
+  Tag tag() {
+    return tag;
+  }
+
+  // Chunky has no event for a block that is put into the scene, but it asks each block for entities. The
+  // block itself stays in the scene as it is.
+
+  @Override
+  public boolean hasEntities() {
+    return listener != null;
+  }
+
+  @Override
+  public Collection<Entity> createEntities(Vector3 position) {
+    return listener == null ? Collections.emptyList() : listener.onPlaced(this, position);
+  }
+
+  @Override
+  public boolean isReplacedByEntities() {
+    return false;
   }
 
   /**

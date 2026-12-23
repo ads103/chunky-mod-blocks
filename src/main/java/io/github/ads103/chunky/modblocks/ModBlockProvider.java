@@ -20,10 +20,13 @@ package io.github.ads103.chunky.modblocks;
 import se.llbit.chunky.block.Block;
 import se.llbit.chunky.block.BlockProvider;
 import se.llbit.chunky.block.BlockSpec;
+import se.llbit.chunky.entity.Entity;
 import se.llbit.log.Log;
+import se.llbit.math.Vector3;
 import se.llbit.nbt.NamedTag;
 import se.llbit.nbt.Tag;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -39,6 +42,7 @@ import java.util.Map;
 public class ModBlockProvider implements BlockProvider {
   private final ModContext context;
   private final boolean includeMinecraft;
+  private final Overhang overhang = new Overhang(this);
 
   public ModBlockProvider(ModContext context) {
     this(context, false);
@@ -61,6 +65,9 @@ public class ModBlockProvider implements BlockProvider {
     int colon = name.indexOf(':');
     if (colon <= 0) {
       return null;
+    }
+    if (Overhang.hasParts(tag)) {
+      return overhang.combine(tag);
     }
     String namespace = name.substring(0, colon);
     if (namespace.equals(ResourceLocation.DEFAULT_NAMESPACE) && !includeMinecraft) {
@@ -85,15 +92,16 @@ public class ModBlockProvider implements BlockProvider {
     Map<String, String> properties = readProperties(tag);
     List<ModBlockStates.ModelRef> models = definition.select(properties);
 
-    ModBaker.Baked baked = new ModBaker.Baked();
+    List<ModBaker.Baked> baked = new ArrayList<>(models.size());
     for (ModBlockStates.ModelRef model : models) {
       try {
-        baked.addAll(ModBaker.bake(name, model));
+        baked.add(ModBaker.bake(name, model));
       } catch (RuntimeException e) {
         Log.warn("Could not load model " + model.model + " of block " + name, e);
       }
     }
-    if (baked.approximated) {
+    ModelCells cells = ModBaker.combine(baked);
+    if (cells.own().approximated) {
       ModModels.warnOnce("Block " + name + " is only approximated by a cube");
       if (context != null) {
         context.noteApproximated(name);
@@ -108,7 +116,23 @@ public class ModBlockProvider implements BlockProvider {
       description.append(property.getKey()).append("=").append(property.getValue());
     }
     // Every block state gets its own block because blocks can be changed afterwards (waterlogging).
-    return new ModBlock(name, baked, description.toString());
+    return new ModBlock(name, cells, description.toString(), tag,
+      cells.outside().isEmpty() ? null : new Placement());
+  }
+
+  /** Follows one block state while the chunks of a scene are loaded. */
+  private final class Placement implements ModBlock.PlacementListener {
+    private boolean first = true;
+
+    @Override
+    public Collection<Entity> onPlaced(ModBlock block, Vector3 position) {
+      overhang.add(block, position);
+      if (!first) {
+        return Collections.emptyList();
+      }
+      first = false;
+      return Collections.singletonList(overhang.trigger(position));
+    }
   }
 
   private static Map<String, String> readProperties(Tag tag) {
