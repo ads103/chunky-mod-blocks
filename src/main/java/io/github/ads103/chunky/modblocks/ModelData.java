@@ -89,11 +89,6 @@ public final class ModelData {
     public final double[] to = new double[3];
     public Rotation rotation = null;
     public final Face[] faces = new Face[Direction.values().length];
-
-    public boolean isFullCube() {
-      return from[0] == 0 && from[1] == 0 && from[2] == 0
-        && to[0] == 16 && to[1] == 16 && to[2] == 16 && rotation == null;
-    }
   }
 
   public final ResourceLocation location;

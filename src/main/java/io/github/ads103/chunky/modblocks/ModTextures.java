@@ -91,6 +91,10 @@ public final class ModTextures {
   }
 
   private static Entry load(ResourceLocation location) {
+    if (location.path.equals("white") && (location.namespace.equals("neoforge") || location.namespace.equals("forge"))) {
+      // This one comes with the mod loader.
+      return new Entry(WHITE, null);
+    }
     byte[] png = ModAssets.read(location.assetPath("textures", ".png"));
     if (png == null) {
       Log.warnf("Missing mod texture %s", location);
@@ -228,6 +232,13 @@ public final class ModTextures {
 
   /** One transparent pixel. */
   static final Texture NOTHING = new Texture(new BitmapImage(1, 1));
+  static final Texture WHITE = white();
+
+  private static Texture white() {
+    BitmapImage image = new BitmapImage(1, 1);
+    image.setPixel(0, 0, 0xFFFFFFFF);
+    return new Texture(image);
+  }
 
   private static BitmapImage createMissingImage() {
     BitmapImage image = new BitmapImage(16, 16);

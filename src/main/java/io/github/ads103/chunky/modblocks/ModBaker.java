@@ -103,6 +103,7 @@ public final class ModBaker {
     looks.clear();
     madeByCode.clear();
     ContextTexture.reset();
+    TintGuess.reset();
   }
 
   /** The values that make a quad (the baker only makes single sided quads), for finding equal ones. */
@@ -229,13 +230,13 @@ public final class ModBaker {
   /**
    * Bake the model of a block state.
    *
-   * @param blockName Name of the block (used to decide which blocks are biome tinted)
+   * @param blockName Name of the block (used to guess the color of tinted faces)
    * @param ref       Model with rotation
    */
   public static Baked bake(String blockName, ModBlockStates.ModelRef ref) {
     // The name of the block only matters for the guess of the tint, so blocks with the same guess
     // (nearly all of them) share the baked model instead of baking it again for each block.
-    String tintHint = tintHint(blockName);
+    String tintHint = TintGuess.hint(blockName);
     String key = ref + "|" + tintHint;
     Baked baked = cache.get(key);
     if (baked == null) {
@@ -264,6 +265,8 @@ public final class ModBaker {
       return baked;
     }
     bakeModel(baked, model, null, Matrix.IDENTITY, tintHint, ref);
+    removeMissingLayers(baked);
+    baked.fullOpaqueCube = isFullOpaqueCube(baked);
     baked.translucent = model.isTranslucent();
     if (model.unsupportedLoader != null) {
       // Loaders of single mods. There are too many to know them all, and new ones all the time.
@@ -287,6 +290,37 @@ public final class ModBaker {
       addPlaceholder(baked, placeholderTexture(model));
     }
     return baked;
+  }
+
+  /**
+   * Some files name textures that are not there: they belong to a mod that is not installed, or code makes them while
+   * the game runs. Leave these out where there is something else to see.
+   */
+  private static void removeMissingLayers(Baked baked) {
+    for (int i = baked.quads.size() - 1; i >= 0; i--) {
+      if (baked.textures.get(i) == ModTextures.MISSING) {
+        Quad quad = baked.quads.get(i);
+        for (int other = 0; other < baked.quads.size(); other++) {
+          if (baked.textures.get(other) != ModTextures.MISSING && covers(baked.quads.get(other), quad)) {
+            baked.quads.remove(i);
+            baked.textures.remove(i);
+            baked.tints.remove(i);
+            baked.approximated = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /** @return True if all sides of the block are covered by something that one can't see through */
+  private static boolean isFullOpaqueCube(Baked baked) {
+    int sides = 0;
+    for (int i = 0; i < baked.quads.size(); i++) {
+      int side = coveredSide(baked.quads.get(i));
+      sides |= side >= 0 && ModTextures.isOpaque(baked.textures.get(i)) ? 1 << side : 0;
+    }
+    return sides == 0b111111;
   }
 
   /**
@@ -410,15 +444,7 @@ public final class ModBaker {
       }
       mesh.add(texture, tint, corners);
     }
-    Baked quads = new Baked();
-    mesh.addTo(quads);
-    int opaqueSides = 0;
-    for (int i = 0; i < quads.quads.size(); i++) {
-      int side = coveredSide(quads.quads.get(i));
-      opaqueSides |= side >= 0 && ModTextures.isOpaque(quads.textures.get(i)) ? 1 << side : 0;
-    }
-    quads.fullOpaqueCube = opaqueSides == 0b111111;
-    baked.addAll(quads);
+    mesh.addTo(baked);
   }
 
   /** @return The name of the texture, or null if it is a variable that is not known */
@@ -454,6 +480,21 @@ public final class ModBaker {
     return bounds;
   }
 
+  /** @return True if both quads look in the same direction and the second is in the area of the first */
+  private static boolean covers(Quad a, Quad b) {
+    if (!coincide(a, b)) {
+      return false;
+    }
+    double[][] boundsA = bounds(a);
+    double[][] boundsB = bounds(b);
+    for (int axis = 0; axis < 3; axis++) {
+      if (boundsB[0][axis] < boundsA[0][axis] - 1e-3 || boundsB[1][axis] > boundsA[1][axis] + 1e-3) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** @return True if both quads look in the same direction and cover a common area of the same plane */
   private static boolean coincide(Quad a, Quad b) {
     if (a.n.dot(b.n) < 0.999 || Math.abs(a.n.dot(a.o) - a.n.dot(b.o)) > 1e-3) {
@@ -474,8 +515,6 @@ public final class ModBaker {
 
   private static void bakeElement(Baked baked, ModelData model, ModelData around, ModelData.Element element,
       Matrix place, String tintHint, ModBlockStates.ModelRef ref) {
-    int faces = 0;
-    boolean opaqueFaces = true;
     for (ModelData.Direction direction : ModelData.Direction.values()) {
       ModelData.Face face = element.faces[direction.ordinal()];
       if (face == null) {
@@ -501,7 +540,6 @@ public final class ModBaker {
       if (quad == null) {
         continue;
       }
-      faces++;
       Tint tint = tintFor(tintHint, textureName, face.tintIndex, face.color);
       if (!MeshQuads.isRectangle(quad)) {
         // The transform made it slanted.
@@ -513,12 +551,7 @@ public final class ModBaker {
       if (connected != null && !connected.rule().equals(ConnectionRule.NEVER)) {
         texture = ContextTexture.connected(connected.tiles(), connected.rule(), quad);
       }
-      opaqueFaces &= ModTextures.isOpaque(texture);
-
       baked.add(shared(quad), texture, tint);
-    }
-    if (element.isFullCube() && place == Matrix.IDENTITY && faces == 6 && opaqueFaces) {
-      baked.fullOpaqueCube = true;
     }
   }
 
@@ -533,38 +566,11 @@ public final class ModBaker {
     return new ModTextures.Connected(connected.tiles(), rule != null ? rule : ConnectionRule.SAME_STATE);
   }
 
-  /**
-   * The part of the name of a block that decides how its tinted faces are guessed, see
-   * {@link #tintFor}: "leaves" if the name suggests foliage, "grass" if it suggests grass, else "".
-   */
-  private static String tintHint(String blockName) {
-    String name = blockName.toLowerCase();
-    if (name.contains("leaves") || name.contains("leaf") || name.contains("foliage")) {
-      return "leaves";
-    }
-    if (name.contains("grass") || name.contains("fern")) {
-      return "grass";
-    }
-    return "";
-  }
-
   private static Tint tintFor(String tintHint, String textureName, int tintIndex, int color) {
     if ((color & 0xFFFFFF) != 0xFFFFFF) {
       return new Tint(color | 0xFF000000);
     }
-    if (tintIndex < 0) {
-      return Tint.NONE;
-    }
-    // The game asks the code of the block for the color of the tint. Chunky can't, so guess from
-    // the names of the block (as the hint) and of the texture.
-    String name = (tintHint + " " + textureName).toLowerCase();
-    if (name.contains("leaves") || name.contains("leaf") || name.contains("foliage")) {
-      return Tint.BIOME_FOLIAGE;
-    }
-    if (name.contains("grass") || name.contains("fern")) {
-      return Tint.BIOME_GRASS;
-    }
-    return Tint.NONE;
+    return tintIndex < 0 ? Tint.NONE : TintGuess.of(tintHint, textureName);
   }
 
   /**

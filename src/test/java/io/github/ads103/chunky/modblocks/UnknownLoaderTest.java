@@ -138,6 +138,31 @@ public class UnknownLoaderTest {
   }
 
   @Test
+  public void aLayerWithoutTextureIsLeftOut() throws IOException {
+    String layer = "," + TestPack.box(0, 0, 0, 16, 16, 16, "#all");
+    pack.model("glow", "{\"textures\":{\"frame\":\"t:block/made_by_code\",\"all\":\"t:block/overlay\"},"
+      + FRAME.substring(0, FRAME.length() - 1) + layer + "]}");
+    ModBaker.Baked baked = bake("glow");
+    org.junit.Assert.assertArrayEquals(all(RED, 6), colors(baked));
+    assertTrue(baked.approximated);
+    assertFalse("one can see through the holes", baked.fullOpaqueCube);
+  }
+
+  @Test
+  public void aCubeIsSolidIfAllOfItsSidesAre() throws IOException {
+    String halves = TestPack.box(0, 0, 0, 16, 16, 8, "#all") + "," + TestPack.box(0, 0, 8, 16, 16, 16, "#all");
+    pack.model("halves", "{\"textures\":{\"all\":\"t:block/red\"},\"elements\":[" + halves + "]}");
+    assertFalse("the sides are not covered by one surface", bake("halves").fullOpaqueCube);
+    String shell = TestPack.box(0, 0, 0, 16, 16, 16, "#all").replace(",\"east\"", ",\"none\"") + ","
+      + TestPack.box(15, 0, 0, 16, 16, 16, "#all");
+    pack.model("shell", "{\"textures\":{\"all\":\"t:block/red\"},\"elements\":[" + shell + "]}");
+    assertTrue(bake("shell").fullOpaqueCube);
+    pack.model("open", "{\"textures\":{\"all\":\"t:block/red\"},\"elements\":["
+      + shell.replace("15,0,0],\"to\":[16", "15,0,0],\"to\":[15.9") + "]}");
+    assertFalse(bake("open").fullOpaqueCube);
+  }
+
+  @Test
   public void theInnerSidesOfGlassAreHidden() throws IOException {
     pack.texture("tinted", 1, 0x80FF0000);
     pack.model("tinted", "{\"textures\":{\"all\":\"t:block/tinted\"}," + TestPack.CUBE + "}");
