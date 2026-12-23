@@ -104,7 +104,7 @@ The vanilla textures and models that mod models refer to come from the Minecraft
 The plugin works together with [chunky-opencl-parity](https://github.com/ads103/chunky-opencl-parity), a fork of
 Chunky's OpenCL plugin. Install both and select `ChunkyCL` as the renderer of the scene.
 
-**Use a build of its `parity-work` branch that is newer than release 0.4.0.** Release 0.4.0 also draws the parts of a model
+**Use its [release 0.4.1](https://github.com/ads103/chunky-opencl-parity/releases) or newer.** Release 0.4.0 also draws the parts of a model
 that reach out of the block's cell, which Chunky's own renderer leaves out, so some blocks look different (7 of 225
 randomly chosen blocks in the test below). The original OpenCL plugin has the same code there, but was not tested with
 this plugin.

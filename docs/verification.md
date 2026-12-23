@@ -162,8 +162,8 @@ The last two columns count all blocks with that property, including those among 
 
 * This plugin gives the quads of a model to the renderer in reverse order. The OpenCL plugin keeps the first of two quads at the same
   distance, the game shows the last. The images of Chunky's own renderer are the same as before (0 of 315 blocks differ).
-* The OpenCL plugin leaves out what is outside of the cell of the block, as Chunky does. This is not in its release 0.4.0. With that
-  release and this version of Mod Blocks, 7 of the 225 random blocks differ.
+* The OpenCL plugin leaves out what is outside of the cell of the block, as Chunky does. It does this since its release 0.4.1. With
+  release 0.4.0 and this version of Mod Blocks, 7 of the 225 random blocks differ.
 
 The same pages seen at an angle were only compared as whole images. There, 0.12% to 1.62% of the pixels differed noticeably before the
 changes, and less than 0.06% after them (two renders by Chunky itself: about 0.02%).
