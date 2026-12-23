@@ -133,6 +133,13 @@ public class ModBlockProvider implements BlockProvider {
         Log.warn("Could not load model " + model.model + " of block " + name, e);
       }
     }
+    // A model that is just a cube can also be there only for the particles, the game does not draw it then.
+    if (baked.stream().allMatch(model -> model.placeholder || model.fullOpaqueCube)) {
+      ModBaker.Baked shape = baked.isEmpty() ? null : ModBaker.bakeByCode(name, properties, baked.get(0));
+      if (shape != null) {
+        return Collections.singletonList(shape);
+      }
+    }
     return baked;
   }
 

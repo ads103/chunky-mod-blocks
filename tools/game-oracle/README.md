@@ -41,6 +41,10 @@ The sources must be the same for both, or the comparison shows the differences b
 `tools/game-oracle/make-golden.sh` rebuilds `src/test/resources/golden` (a small synthetic pack that is
 checked by `ModBakerGoldenTest` in every test run, and what the game makes of it).
 
+Some blocks have no model files because the game draws them with code: signs, chests, beds and shulker boxes. The
+second program, `EntityShapes`, writes down the shapes of these for all states of the blocks.
+`EntityModelsTest` compares them with those of the plugin. `make-golden.sh` runs this too.
+
 ## What a line of the dump is
 
 ```

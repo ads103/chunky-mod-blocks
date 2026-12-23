@@ -71,6 +71,17 @@ class TestPack extends TemporaryFolder {
     file("assets/t/blockstates/" + name + ".json", "{\"variants\":{\"\":{\"model\":\"t:block/" + name + "\"}}}");
   }
 
+  /** @param path Path of the texture without extension, for example entity/bed/red */
+  void image(String path, int width, int height) throws IOException {
+    write(path, new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB));
+  }
+
+  private void write(String path, BufferedImage image) throws IOException {
+    File file = new File(getRoot(), "assets/t/textures/" + path + ".png");
+    file.getParentFile().mkdirs();
+    ImageIO.write(image, "png", file);
+  }
+
   /** @param argb The colors of the tiles, row by row. A tile is 2x2 pixels. */
   void texture(String name, int columns, int... argb) throws IOException {
     int rows = argb.length / columns;
@@ -80,8 +91,6 @@ class TestPack extends TemporaryFolder {
         image.setRGB(x, y, argb[y / 2 * columns + x / 2]);
       }
     }
-    File file = new File(getRoot(), "assets/t/textures/block/" + name + ".png");
-    file.getParentFile().mkdirs();
-    ImageIO.write(image, "png", file);
+    write("block/" + name, image);
   }
 }

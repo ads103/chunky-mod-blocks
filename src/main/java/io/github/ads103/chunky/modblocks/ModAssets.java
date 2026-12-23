@@ -20,6 +20,7 @@ package io.github.ads103.chunky.modblocks;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import se.llbit.chunky.resources.LayeredResourcePacks;
 import se.llbit.chunky.resources.MinecraftFinder;
+import se.llbit.chunky.resources.Texture;
 import se.llbit.json.JsonObject;
 import se.llbit.json.JsonValue;
 import se.llbit.log.Log;
@@ -44,6 +45,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -268,7 +271,68 @@ public final class ModAssets {
     return best == null ? null : new ResourceLocation(name.namespace, best);
   }
 
-  private static Set<String> words(String path) {
+  /**
+   * Find the texture for a block that the game draws with code, by its name.
+   *
+   * @param kind    A word in the path has to begin with this, for example "chest"
+   * @param words   The words that the path has to have
+   * @param without Words that the path must not have
+   * @param ratio   How many times as wide as high the image is
+   * @return null if there is none
+   */
+  static Texture findEntityTexture(String namespace, String kind, Set<String> words, Set<String> without, int ratio) {
+    Set<String> needed = new HashSet<>(words);
+    needed.remove(namespace);
+    Map<Integer, String> found = new TreeMap<>();
+    for (String path : index().entityTextures(namespace)) {
+      Set<String> have = words(path);
+      if (have.stream().anyMatch(word -> word.startsWith(kind)) && needed.stream().allMatch(word -> hasWord(have, word))
+        && without.stream().noneMatch(word -> hasWord(have, word))) {
+        long others = have.stream().filter(word -> !word.startsWith(kind) && !NEUTRAL.contains(word) && !word.equals(namespace)
+          && !hasWord(needed, word)).count();
+        found.putIfAbsent((int) others * 1000 + path.length(), path);
+      }
+    }
+    if (needed.isEmpty() && found.size() > 1) {
+      found.keySet().removeIf(score -> score >= 1000);
+    }
+    for (String path : found.values()) {
+      Texture texture = ModTextures.get(new ResourceLocation(namespace, path));
+      if (texture != ModTextures.MISSING && texture.getWidth() == texture.getHeight() * ratio) {
+        return texture;
+      }
+    }
+    // Mods that change blocks of the game have the texture of the game, and some mods put theirs next to it.
+    return namespace.equals(ResourceLocation.DEFAULT_NAMESPACE) ? null : findGameTexture(kind, needed, without, ratio);
+  }
+
+  private static Texture findGameTexture(String kind, Set<String> words, Set<String> without, int ratio) {
+    String best = null;
+    int bestCount = 0;
+    for (String path : index().entityTextures(ResourceLocation.DEFAULT_NAMESPACE)) {
+      Set<String> have = words(path);
+      if (path.startsWith("entity/" + kind) && without.stream().noneMatch(have::contains)) {
+        have.removeIf(word -> word.startsWith(kind) || NEUTRAL.contains(word));
+        if (have.size() > bestCount && words.containsAll(have)) {
+          bestCount = have.size();
+          best = path;
+        }
+      }
+    }
+    Texture texture = best == null ? ModTextures.MISSING : ModTextures.get(new ResourceLocation(ResourceLocation.DEFAULT_NAMESPACE, best));
+    return texture != ModTextures.MISSING && texture.getWidth() == texture.getHeight() * ratio ? texture : null;
+  }
+
+  /** Words in the paths of textures that tell nothing about the block. */
+  private static final Set<String> NEUTRAL = new HashSet<>(Arrays.asList("entity", "normal", "single"));
+
+  /** @return True if one of the words is this one or a longer or shorter form of it (trap, trapped) */
+  private static boolean hasWord(Set<String> words, String word) {
+    return words.contains(word)
+      || words.stream().anyMatch(other -> Math.min(word.length(), other.length()) > 3 && (word.startsWith(other) || other.startsWith(word)));
+  }
+
+  static Set<String> words(String path) {
     Set<String> words = new LinkedHashSet<>(Arrays.asList(path.split("[/_]")));
     words.remove("block");
     words.remove("");
@@ -424,7 +488,10 @@ public final class ModAssets {
     final Map<String, List<Source>> byNamespace;
     final int sourceCount;
     private final List<Source> sources;
+    private static final Set<String> NOT_FOR_ENTITIES = new HashSet<>(Arrays.asList(
+      "block/", "blocks/", "item/", "items/", "gui/", "particle/", "painting/", "mob_effect/"));
     private final Map<String, List<String>> textures = new ConcurrentHashMap<>();
+    private final Map<String, List<String>> entityTextures = new ConcurrentHashMap<>();
     private Set<String> glass = null;
 
     Index(Map<String, List<Source>> byNamespace, List<Source> sources, int sourceCount) {
@@ -462,6 +529,22 @@ public final class ModAssets {
         names.replaceAll(name -> "block/" + name);
         Collections.sort(names);
         return names;
+      });
+    }
+
+    /** @return The names of the textures of a mod that are not for blocks with models, items or the interface */
+    List<String> entityTextures(String namespace) {
+      return entityTextures.computeIfAbsent(namespace, k -> {
+        Set<String> names = new TreeSet<>();
+        List<Source> sources = new ArrayList<>(sourcesFor(namespace));
+        if (namespace.equals(ResourceLocation.DEFAULT_NAMESPACE) && vanillaSource() != null) {
+          sources.add(vanillaSource());
+        }
+        for (Source source : sources) {
+          names.addAll(source.list("assets/" + namespace + "/textures/", ".png"));
+        }
+        names.removeIf(name -> NOT_FOR_ENTITIES.contains(name.substring(0, name.indexOf('/') + 1)));
+        return new ArrayList<>(names);
       });
     }
 

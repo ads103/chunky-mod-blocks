@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -47,6 +48,8 @@ public final class ModBaker {
     public boolean approximated = false;
     /** True if there is only a cube that stands for a model that could not be drawn at all. */
     boolean placeholder = false;
+    /** The texture of that cube, null if there is none. */
+    ResourceLocation placeholderTexture = null;
     /** True if one can see through a model like through colored glass. */
     boolean translucent = false;
     /** What is wrong with the model, to be logged after the name of the block, or null. */
@@ -83,6 +86,7 @@ public final class ModBaker {
   /** The models of a block state together. Many block states have the same models. */
   private static final Map<Together, ModelCells> cells = new ConcurrentHashMap<>();
   private static final Map<Look, ModelCells> looks = new ConcurrentHashMap<>();
+  private static final Map<String, Optional<Baked>> madeByCode = new ConcurrentHashMap<>();
 
   private ModBaker() {
   }
@@ -92,6 +96,7 @@ public final class ModBaker {
     quads.clear();
     cells.clear();
     looks.clear();
+    madeByCode.clear();
     ContextTexture.reset();
   }
 
@@ -247,7 +252,7 @@ public final class ModBaker {
     ModelData model = ModModels.get(ref.model);
     if (model == null) {
       baked.problem = ": model " + ref.model + " not found";
-      addPlaceholder(baked, ModTextures.MISSING);
+      addPlaceholder(baked, null);
       return baked;
     }
     bakeModel(baked, model, null, tintHint, ref);
@@ -276,49 +281,60 @@ public final class ModBaker {
     return baked;
   }
 
+  /**
+   * Bake a block that the game draws with code, see {@link EntityModels} and {@link FluidModel}.
+   *
+   * @param instead The model that is in the files of the mod
+   * @return null if it is none of the kinds that are known
+   */
+  static Baked bakeByCode(String blockName, Map<String, String> properties, Baked instead) {
+    return madeByCode.computeIfAbsent(ModBlockProvider.stateName(blockName, properties), k -> {
+      ResourceLocation block = ResourceLocation.parse(blockName);
+      Baked baked = EntityModels.bake(block, properties);
+      String level = properties.getOrDefault("level", "");
+      if (baked == null && instead.placeholderTexture != null && level.matches("[0-9]|1[0-5]")) {
+        baked = FluidModel.bake(block, instead.placeholderTexture, Integer.parseInt(level));
+      }
+      return Optional.ofNullable(baked);
+    }).orElse(null);
+  }
+
   private static Texture particleTexture(ModelData model) {
-    String particle = model.resolveTexture("#particle");
-    if (particle == null || particle.isEmpty()) {
-      return ModTextures.MISSING;
-    }
-    return ModTextures.get(ResourceLocation.parse(particle));
+    ResourceLocation particle = textureOf(model, "particle");
+    return particle == null ? ModTextures.MISSING : ModTextures.get(particle);
   }
 
   /** @return The texture that says best what a block is, if its shape is not known */
-  private static Texture placeholderTexture(ModelData model) {
-    Texture particle = particleTexture(model);
-    if (particle != ModTextures.MISSING) {
-      return particle;
-    }
+  private static ResourceLocation placeholderTexture(ModelData model) {
     List<ResourceLocation> names = new ArrayList<>();
+    names.add(textureOf(model, "particle"));
     for (String variable : model.textures.keySet()) {
-      String name = model.resolveTexture("#" + variable);
-      if (name != null && !name.isEmpty()) {
-        names.add(ResourceLocation.parse(name));
-      }
+      names.add(textureOf(model, variable));
     }
     names.addAll(model.otherTextures);
-    ResourceLocation sameName = ModAssets.findTexture(model.location);
-    if (sameName != null) {
-      names.add(sameName);
+    names.add(ModAssets.findTexture(model.location));
+    names.removeIf(name -> name == null || ModTextures.get(name) == ModTextures.MISSING);
+    if (names.isEmpty() || names.get(0).equals(textureOf(model, "particle"))) {
+      return names.isEmpty() ? null : names.get(0);
     }
-    Texture transparent = ModTextures.MISSING;
     for (ResourceLocation name : names) {
-      Texture texture = ModTextures.get(name);
-      if (texture != ModTextures.MISSING && ModTextures.isOpaque(texture)) {
-        return texture;
-      }
-      if (transparent == ModTextures.MISSING) {
-        transparent = texture;
+      if (ModTextures.isOpaque(ModTextures.get(name))) {
+        return name;
       }
     }
-    return transparent;
+    return names.get(0);
   }
 
-  private static void addPlaceholder(Baked baked, Texture texture) {
+  private static ResourceLocation textureOf(ModelData model, String variable) {
+    String name = model.resolveTexture("#" + variable);
+    return name == null || name.isEmpty() ? null : ResourceLocation.parse(name);
+  }
+
+  private static void addPlaceholder(Baked baked, ResourceLocation texture) {
     baked.approximated = true;
     baked.placeholder = true;
-    addCube(baked, texture);
+    baked.placeholderTexture = texture;
+    addCube(baked, texture == null ? ModTextures.MISSING : ModTextures.get(texture));
   }
 
   private static void addCube(Baked baked, Texture texture) {

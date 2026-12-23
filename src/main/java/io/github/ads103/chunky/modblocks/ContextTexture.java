@@ -17,6 +17,7 @@
  */
 package io.github.ads103.chunky.modblocks;
 
+import se.llbit.chunky.resources.BitmapImage;
 import se.llbit.chunky.resources.Texture;
 import se.llbit.math.Quad;
 import se.llbit.math.Vector3;
@@ -285,6 +286,70 @@ abstract class ContextTexture extends Texture {
     @Override
     boolean isOpaque() {
       return ModTextures.isOpaque(texture);
+    }
+  }
+
+  /** The faces of a fluid. All but the last are drawn if there is nothing around the fluid. */
+  enum FluidFace {
+    SURFACE, BOTTOM, SIDE, SIDE_BELOW_FLUID;
+
+    /** @param side The side of the block that the face looks at */
+    boolean isDrawn(Surroundings around, int[] side) {
+      switch (this) {
+        case SURFACE:
+          return !isSame(around, 0, 1, 0);
+        case BOTTOM:
+          return !isSame(around, 0, -1, 0);
+        case SIDE:
+          return !isSame(around, side[0], side[1], side[2]);
+        default:
+          return isSame(around, 0, 1, 0) && !isSame(around, side[0], side[1], side[2]);
+      }
+    }
+
+    private static boolean isSame(Surroundings around, int x, int y, int z) {
+      return around.at(0, 0, 0).name().equals(around.at(x, y, z).name());
+    }
+  }
+
+  private record FluidKey(Texture texture, FluidFace face, int side) {
+  }
+
+  static ContextTexture fluid(Texture texture, FluidFace face, Quad quad) {
+    int side = Orientation.of(quad).side;
+    return cache.computeIfAbsent(new FluidKey(texture, face, side),
+      k -> new Fluid(texture, face, Orientation.direction(side)));
+  }
+
+  private static final class Fluid extends ContextTexture {
+    private static final Texture NOTHING = new Texture(new BitmapImage(1, 1));
+
+    private final Texture texture;
+    private final FluidFace face;
+
+    Fluid(Texture texture, FluidFace face, int[] side) {
+      super(face == FluidFace.SIDE_BELOW_FLUID ? NOTHING : texture, side);
+      this.texture = texture;
+      this.face = face;
+    }
+
+    @Override
+    int look(Surroundings around) {
+      boolean drawn = face.isDrawn(around, side);
+      if (face == FluidFace.SIDE_BELOW_FLUID) {
+        return drawn ? 1 : 0;
+      }
+      return drawn ? 0 : HIDDEN;
+    }
+
+    @Override
+    Texture texture(int look) {
+      return look == (face == FluidFace.SIDE_BELOW_FLUID ? 1 : 0) ? texture : null;
+    }
+
+    @Override
+    boolean isOpaque() {
+      return false;
     }
   }
 }

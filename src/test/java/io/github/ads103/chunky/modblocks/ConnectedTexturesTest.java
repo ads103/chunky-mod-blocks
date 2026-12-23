@@ -86,9 +86,14 @@ public class ConnectedTexturesTest {
     pack.file("assets/t/textures/block/" + name + ".png.mcmeta", "{\"fusion\":{\"type\":\"connecting\"," + fusion + "}}");
   }
 
-  private void put(int x, int y, int z, String name) {
+  private void put(int x, int y, int z, String name, String... properties) {
     CompoundTag tag = new CompoundTag();
     tag.add("Name", new StringTag(name));
+    CompoundTag values = new CompoundTag();
+    for (int i = 0; i < properties.length; i += 2) {
+      values.add(properties[i], new StringTag(properties[i + 1]));
+    }
+    tag.add("Properties", values);
     int id = palette.put(tag);
     octree.set(id, x, y, z);
     if (palette.get(id).hasEntities()) {
@@ -159,6 +164,48 @@ public class ConnectedTexturesTest {
     assertEquals("", tile(palette, octree, 5, 5, 5, 1, 0, 0));
     assertEquals("16,32", tile(palette, octree, 5, 5, 5, -1, 0, 0));
     assertEquals("", tile(palette, octree, 6, 5, 5, -1, 0, 0));
+  }
+
+  private double height(int x, int y, int z) {
+    double height = 0;
+    QuadModel model = (QuadModel) ((ModBlock) octree.getBlock(x, y, z, palette)).getModel();
+    for (int i = 0; i < model.getQuads().length; i++) {
+      Quad quad = model.getQuads()[i];
+      if (model.getTextures()[i].getBitmap().getPixel(0, 0) != 0) {
+        height = Math.max(height, Math.max(quad.o.y, quad.o.y + Math.max(quad.xv.y, quad.yv.y)));
+      }
+    }
+    return height;
+  }
+
+  @Test
+  public void fluidsHaveTheShapeOfWater() throws IOException {
+    pack.texture("oil_still", 1, 0x80102030);
+    pack.block("oil", "{\"textures\":{\"particle\":\"t:block/oil_still\"}}");
+    put(5, 5, 5, "t:oil", "level", "0");
+    put(5, 6, 5, "t:oil", "level", "8");
+    put(6, 5, 5, "t:oil", "level", "3");
+    put(12, 5, 5, "t:oil", "level", "0");
+    finish();
+    assertEquals(8 / 9.0, height(12, 5, 5), 1e-9);
+    assertEquals("the surface from above and below, the bottom, four sides", 7, drawn(12, 5, 5));
+    assertEquals("full below the same fluid", 1, height(5, 5, 5), 1e-9);
+    assertEquals("no surface, and three sides with two parts", 7, drawn(5, 5, 5));
+    assertEquals("", tile(palette, octree, 5, 5, 5, 0, 1, 0));
+    assertEquals(8 / 9.0, height(5, 6, 5), 1e-9);
+    assertEquals("no bottom", 6, drawn(5, 6, 5));
+    assertEquals(5 / 9.0, height(6, 5, 5), 1e-9);
+    assertEquals("three sides", 6, drawn(6, 5, 5));
+    assertEquals("", tile(palette, octree, 6, 5, 5, -1, 0, 0));
+    assertEquals("", tile(palette, octree, 5, 5, 5, 1, 0, 0));
+  }
+
+  private int drawn(int x, int y, int z) {
+    int count = 0;
+    for (se.llbit.chunky.resources.Texture texture : ((QuadModel) ((ModBlock) octree.getBlock(x, y, z, palette)).getModel()).getTextures()) {
+      count += texture.getBitmap().getPixel(0, 0) != 0 ? 1 : 0;
+    }
+    return count;
   }
 
   @Test
