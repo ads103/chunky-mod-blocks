@@ -9,9 +9,10 @@ result and it was read, "not verified" is said where it applies.
 |---|---|---|
 | geometry and texture coordinates against the game's own code | `GameBake` runs the game's classes, the comparison checks every quad | see 1 |
 | the same, for a synthetic pack in every test run | `ModBakerGoldenTest` | 352 model references, 3,136 quads, all identical |
-| unit tests | `tools/run-tests.sh` (JUnit 4) | 58 tests pass |
+| unit tests | `tools/run-tests.sh` (JUnit 4) | 62 tests pass |
 | rendered pictures | Chunky renders vanilla blocks twice, once with its own models and once with the plugin's, from the game's JSON | noise level, see 3 |
 | robustness | every block state of every jar of the pack through the block provider | no crashes, see 4 |
+| rendering on the GPU | 315 mod blocks rendered with Chunky's renderer and with chunky-opencl-parity | 314 look the same, see 7 |
 | the user interface | the real Chunky window on a virtual display | the tab is there and works, see 5 |
 
 ## 1. Quads against the game's own code
@@ -69,7 +70,7 @@ that make geometry by code.
 
 ## 2. Unit tests
 
-58 tests, run with `tools/run-tests.sh` (plain `javac` and JUnit 4.13.2 from the Gradle distribution; `./gradlew test`
+62 tests, run with `tools/run-tests.sh` (plain `javac` and JUnit 4.13.2 from the Gradle distribution; `./gradlew test`
 needs the JUnit dependency from Maven Central, which was not available on the machine, so **`./gradlew test` itself was
 not run**): the golden test, the block state parser (variants, weights, multipart, `when` with lists, negation, `OR`/`AND`),
 the configuration format, JSON that the game reads but Chunky's parser does not (byte order mark, comments, text after the
@@ -142,3 +143,30 @@ real scene, how the list of problem blocks fills while chunks load in a real ses
 * A first reading that "the plugin needs Forge" was wrong for this pack: it is NeoForge.
 * The first uvlock rewrite of the plugin matched the game on stairs, but not on faces with their own rotation, which the first
   comparison with the game's code showed.
+
+## 7. Rendering on the GPU
+
+A synthetic world with 315 mod blocks on a flat floor (default block states) was rendered with Chunky's own path tracer and with
+[chunky-opencl-parity](https://github.com/ads103/chunky-opencl-parity), at 960x540 with 32 samples per pixel. 225 of the block names
+were drawn at random from all names of the pack that have geometry. 45 were chosen because layers of their models are in the same
+plane, 45 because their models reach out of the cell of the block. In the views from above, every block was compared on its own: the
+images are blurred a little to suppress noise, and a block counts as different when the mean error is above 0.012 and more than twice
+that of two renders by Chunky itself (their median is 0.004).
+
+| | random blocks (225) | same plane (70) | outside of the cell (69) |
+|---|---|---|---|
+| before the changes below | 15 differ | 14 | 21 |
+| both plugins changed | **1** | **0** | **0** |
+
+The last two columns count all blocks with that property, including those among the random ones. The changes:
+
+* This plugin gives the quads of a model to the renderer in reverse order. The OpenCL plugin keeps the first of two quads at the same
+  distance, the game shows the last. The images of Chunky's own renderer are the same as before (0 of 315 blocks differ).
+* The OpenCL plugin leaves out what is outside of the cell of the block, as Chunky does. This is not in its release 0.4.0. With that
+  release and this version of Mod Blocks, 7 of the 225 random blocks differ.
+
+The same pages seen at an angle were only compared as whole images. There, 0.12% to 1.62% of the pixels differed noticeably before the
+changes, and less than 0.06% after them (two renders by Chunky itself: about 0.02%).
+
+**Not verified**: other GPUs than one AMD card (`gfx1100`, Linux), other block states than the default ones, why
+`twilightforest:pink_force_field` differs, and the original chunky-opencl plugin.

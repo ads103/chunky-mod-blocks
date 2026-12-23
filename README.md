@@ -5,6 +5,18 @@ Minecraft mods add to a world. Chunky only knows the blocks of vanilla Minecraft
 block as a "?" (unknown block). With this plugin the blocks are built from what the mods ship: the
 block states, the JSON models and the textures in the mod jars.
 
+![Machines from Mekanism, Powah, Applied Energistics 2, Create, Ender IO and other mods, rendered in Chunky](docs/images/machines.png)
+
+> ### This plugin was built by Claude Code
+> All of the code, tests and documentation in this repository was written by
+> [Claude Code](https://claude.com/claude-code), Anthropic's AI coding agent (models: Claude Sonnet 5.5, and Claude
+> Opus 5.6 for the work on GPU rendering), at the request of [ads103](https://github.com/ads103). It is not affiliated
+> with or endorsed by the Chunky project, Mojang, or the authors of any mod.
+>
+> Claude Code checked its work against the game's own code and by comparing renders (see
+> [How it was checked](#how-it-was-checked)). Apart from that, the result has only had brief manual testing so far.
+> Expect bugs.
+
 It was made and tested with Minecraft **1.21.1 on NeoForge** (the All the Mods 10 pack). It does not use
 anything from Forge or NeoForge themselves, only the resource files in the jars, so mods for other
 loaders that keep to the same file layout should work as well — but that is not tested.
@@ -12,9 +24,31 @@ loaders that keep to the same file layout should work as well — but that is no
 Chunky 2.5 needs no change: the plugin only uses its public plugin API. The few places where Chunky
 itself gets in the way are listed in `docs/chunky-core-issues.md` (see "Chunky itself" below).
 
+## Examples
+
+The same scene without and with the plugin:
+
+| Chunky alone | With Mod Blocks |
+|---|---|
+| ![Every block of a mod is a question mark](docs/images/machines-without-plugin.png) | ![The machines are drawn](docs/images/machines.png) |
+
+Furniture and food (Handcrafted, Macaw's Furniture and Lights, Farmer's Delight, Supplementaries, Chipped):
+
+![A furnished room](docs/images/room.png)
+
+Magic mods and plants (Ars Nouveau, Occultism, Forbidden & Arcanus, Theurgy, Mystical Agriculture, Regions Unexplored,
+Eternal Starlight, The Undergarden):
+
+![A garden with altars and flowers](docs/images/garden.png)
+
+The scenes were made for this page, with blocks from the All the Mods 10 pack. The images with the plugin were rendered on
+the GPU (see [Rendering on the GPU](#rendering-on-the-gpu)), the one without it with Chunky's own renderer. No mod files
+are part of this repository or of the plugin: it reads them from your own `mods` folder.
+
 ## Installing
 
-1. Build the plugin: `./gradlew jar` gives `build/libs/chunky-mod-blocks-<version>.jar`.
+1. Download the jar of the [latest release](https://github.com/ads103/chunky-mod-blocks/releases) (it is marked as a
+   pre-release), or build it: `./gradlew jar` gives `build/libs/chunky-mod-blocks-<version>.jar`.
 2. Put the jar in Chunky's plugins folder (`~/.chunky/plugins/`, create it if it is missing).
 3. Chunky only loads plugins that are named in its settings. In `~/.chunky/chunky.json` add
    the name of the jar to the `plugins` list:
@@ -64,6 +98,22 @@ are added to the result in every case. That is the only way that works with the 
 
 The vanilla textures and models that mod models refer to come from the Minecraft jar that Chunky uses
 (if Chunky has resource packs loaded, the plugin uses them for the `minecraft:` textures too).
+
+## Rendering on the GPU
+
+The plugin works together with [chunky-opencl-parity](https://github.com/ads103/chunky-opencl-parity), a fork of
+Chunky's OpenCL plugin. Install both and select `ChunkyCL` as the renderer of the scene.
+
+**Use a build of its `parity-work` branch that is newer than release 0.4.0.** Release 0.4.0 also draws the parts of a model
+that reach out of the block's cell, which Chunky's own renderer leaves out, so some blocks look different (7 of 225
+randomly chosen blocks in the test below). The original OpenCL plugin has the same code there, but was not tested with
+this plugin.
+
+With the current versions of both, 314 of 315 test blocks look the same on the GPU as with Chunky's own renderer, up to the
+noise of the renders. 225 of them were chosen at random, 90 because their models have the shapes that had caused
+differences. The one that differs is `twilightforest:pink_force_field` (many translucent layers), which is darker in the
+middle on the GPU; the reason is not known. This was tested on one AMD GPU on Linux, with every block in its default
+state. Details in `docs/verification.md`.
 
 ## What it does
 
@@ -153,6 +203,8 @@ This is not a guess about how Minecraft draws blocks, the baking is compared wit
   0.015, two renders of Chunky's own models differ by 0.008 to 0.012). The excess is in blocks where
   Chunky's built-in model is not the game's model (logs, chains, amethyst clusters, levers, looked at
   one by one). Not every differing tile was classified.
+* **CPU and GPU**: renders of 315 mod blocks with Chunky's own renderer and with the OpenCL plugin, see
+  [Rendering on the GPU](#rendering-on-the-gpu).
 * Unit tests for state selection, the config format, JSON cleanup, asset discovery, and settings
   precedence.
 
