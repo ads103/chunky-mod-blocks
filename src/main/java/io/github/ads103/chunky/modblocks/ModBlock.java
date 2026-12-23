@@ -25,6 +25,9 @@ import se.llbit.chunky.resources.Texture;
 import se.llbit.math.Quad;
 import se.llbit.math.Ray;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 /**
  * A block of a mod that is drawn with the models of its block state file.
  */
@@ -66,6 +69,10 @@ public class ModBlock extends AbstractModelBlock {
    * The quads of a mod block. Unlike {@link QuadModel} this lets a quad that is in the same plane as
    * a quad before it (for example a layer of glowing lights on top of a block) win over it, like it
    * does in the game, where the models are drawn in the order of their elements.
+   *
+   * <p>The quads are stored in reverse order, so that the first one wins. Other renderers (the OpenCL
+   * plugin) only read the quads and do not call {@link #intersect}. They keep the first of two quads at
+   * the same distance, like Chunky's own {@link Quad#intersect}, and get the right one this way.
    */
   static final class Model extends QuadModel {
     /** Distance below which two surfaces are the same surface. */
@@ -79,6 +86,9 @@ public class ModBlock extends AbstractModelBlock {
       this.quads = baked.quads.toArray(new Quad[0]);
       this.textures = baked.textures.toArray(new Texture[0]);
       this.tints = baked.tints.toArray(new Tint[0]);
+      Collections.reverse(Arrays.asList(quads));
+      Collections.reverse(Arrays.asList(textures));
+      Collections.reverse(Arrays.asList(tints));
     }
 
     @Override
@@ -105,8 +115,9 @@ public class ModBlock extends AbstractModelBlock {
 
       for (int i = 0; i < quads.length; ++i) {
         Quad quad = quads[i];
-        // Quad.intersect only accepts hits closer than ray.t, make room for coplanar quads.
-        ray.t = nearest + COPLANAR;
+        // Quad.intersect only accepts hits closer than ray.t. A quad in the same plane as an earlier one
+        // must not win because of a rounding error, so it has to be closer by more than the tolerance.
+        ray.t = nearest - COPLANAR;
         if (quad.intersect(ray)) {
           float[] c = textures[i].getColor(ray.u, ray.v);
           if (c[3] > Ray.EPSILON) {
