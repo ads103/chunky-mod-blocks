@@ -101,6 +101,22 @@ public class ModBlockTest {
     }
   }
 
+  /** Chunky does this with all blocks that give off light. */
+  @Test
+  public void facesOfLightSourcesCanBeSampled() {
+    ModBaker.Baked quads = new ModBaker.Baked();
+    add(quads, 0.5, RED);
+    for (ModBaker.Baked baked : new ModBaker.Baked[] {new ModBaker.Baked(), quads}) {
+      ModBlock block = new ModBlock("t:lamp", ModelCells.split(baked), "", null, null);
+      Random random = new Random(1);
+      Vector3 location = new Vector3();
+      int face = random.nextInt(block.faceCount());
+      block.sample(face, location, random);
+      assertEquals(0.5, location.y, 1e-9);
+      assertEquals(baked.quads.size(), block.surfaceArea(face), 1e-9);
+    }
+  }
+
   /** Models with many quads look for the one that is hit in another way. It has to be the same one. */
   @Test
   public void theRightOneOfManyQuadsIsHit() {

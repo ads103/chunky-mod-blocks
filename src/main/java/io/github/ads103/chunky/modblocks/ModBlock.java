@@ -32,6 +32,7 @@ import se.llbit.nbt.Tag;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Random;
 
 /**
  * A block of a mod that is drawn with the models of its block state file.
@@ -118,6 +119,28 @@ public class ModBlock extends AbstractModelBlock {
   @Override
   public boolean isReplacedByEntities() {
     return false;
+  }
+
+  // Chunky picks a random face of a block that gives off light, to see if it lights up a surface. There are such blocks
+  // that nothing is drawn of. They get one face without a size.
+
+  @Override
+  public int faceCount() {
+    return Math.max(1, super.faceCount());
+  }
+
+  @Override
+  public void sample(int face, Vector3 location, Random random) {
+    if (super.faceCount() > 0) {
+      super.sample(face, location, random);
+    } else {
+      location.set(0.5, 0.5, 0.5);
+    }
+  }
+
+  @Override
+  public double surfaceArea(int face) {
+    return super.faceCount() > 0 ? super.surfaceArea(face) : 0;
   }
 
   /** This is a sign without a text. If there is a text in the world, the block gets another tag with the text. */
