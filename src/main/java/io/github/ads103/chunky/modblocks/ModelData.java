@@ -100,8 +100,26 @@ public final class ModelData {
   /** Texture variables. Values can refer to other variables. */
   public final Map<String, String> textures = new LinkedHashMap<>();
   public final List<Element> elements = new ArrayList<>();
+  /** A model that is drawn as a part of another one. */
+  record Part(String name, ModelData model) {
+  }
+
+  /**
+   * A model in an OBJ file.
+   *
+   * @param flipped True if v counts from the bottom of the texture in the file, like most programs write it
+   */
+  record Mesh(ObjModel model, boolean flipped) {
+  }
+
   /** Models that are drawn together with this one (composite models). */
-  public final List<ModelData> children = new ArrayList<>();
+  final List<Part> children = new ArrayList<>();
+  /** Is drawn together with the elements, or null. */
+  Mesh mesh = null;
+  /** Moves the whole model, for positions from 0 to 1 in the block. */
+  Matrix transform = Matrix.IDENTITY;
+  /** Which parts (children or parts of the mesh) are drawn. Others are too. */
+  final Map<String, Boolean> visibility = new LinkedHashMap<>();
   public String renderType = null;
   /**
    * Where textures go on in the blocks next to this one: a {@link ConnectionRule} for a texture variable, a
@@ -173,13 +191,17 @@ public final class ModelData {
     return name.startsWith("#") ? name.substring(1) : name;
   }
 
+  boolean isVisible(String part) {
+    return visibility.getOrDefault(part, true);
+  }
+
   /** @return True if one can see through this model or a part of it like through colored glass */
   boolean isTranslucent() {
     if (renderType != null && renderType.contains("translucent")) {
       return true;
     }
-    for (ModelData child : children) {
-      if (child.isTranslucent()) {
+    for (Part child : children) {
+      if (child.model.isTranslucent()) {
         return true;
       }
     }
@@ -188,11 +210,11 @@ public final class ModelData {
 
   /** @return True if this model or one of its children has geometry. */
   public boolean hasGeometry() {
-    if (!elements.isEmpty()) {
+    if (!elements.isEmpty() || mesh != null) {
       return true;
     }
-    for (ModelData child : children) {
-      if (child.hasGeometry()) {
+    for (Part child : children) {
+      if (child.model.hasGeometry()) {
         return true;
       }
     }

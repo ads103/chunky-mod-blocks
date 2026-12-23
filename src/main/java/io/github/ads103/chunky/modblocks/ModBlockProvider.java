@@ -154,6 +154,7 @@ public class ModBlockProvider implements BlockProvider {
         return Collections.singletonList(shape);
       }
     }
+    baked.forEach(model -> ModBaker.logProblem(name, model));
     return baked;
   }
 

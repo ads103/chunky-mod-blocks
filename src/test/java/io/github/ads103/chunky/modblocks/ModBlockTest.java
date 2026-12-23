@@ -18,6 +18,7 @@
 package io.github.ads103.chunky.modblocks;
 
 import org.junit.Test;
+import java.util.Random;
 import se.llbit.chunky.model.Tint;
 import se.llbit.chunky.resources.BitmapImage;
 import se.llbit.chunky.resources.Texture;
@@ -97,6 +98,71 @@ public class ModBlockTest {
     for (int i = 0; i < 2; ++i) {
       assertSame(baked.quads.get(1 - i), model.getQuads()[i]);
       assertSame(baked.textures.get(1 - i), model.getTextures()[i]);
+    }
+  }
+
+  /** Models with many quads look for the one that is hit in another way. It has to be the same one. */
+  @Test
+  public void theRightOneOfManyQuadsIsHit() {
+    Random random = new Random(3);
+    for (int count : new int[] {1, 5, 40, QuadBoxes.MIN_QUADS, 300}) {
+      ModBaker.Baked baked = new ModBaker.Baked();
+      for (int i = 0; i < count; i++) {
+        Texture texture = texture(random.nextInt(4) == 0 ? CLEAR : 0xFF000000 | random.nextInt(0x1000000));
+        if (i > 0 && random.nextInt(4) == 0) {
+          baked.add(baked.quads.get(random.nextInt(i)), texture, Tint.NONE); // another layer
+          continue;
+        }
+        Vector3 origin = new Vector3(random.nextDouble(), random.nextDouble(), random.nextDouble());
+        Vector3 a = new Vector3(random.nextGaussian(), random.nextGaussian(), random.nextInt(3) == 0 ? 0 : random.nextGaussian());
+        Vector3 b = new Vector3();
+        b.cross(a, new Vector3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()));
+        a.scale(0.3);
+        b.scale(0.2);
+        a.add(origin);
+        b.add(origin);
+        baked.add(new Quad(origin, a, b, new Vector4(0, 1, 0, 1)), texture, Tint.NONE);
+      }
+      ModBlock.Model model = new ModBlock.Model(baked);
+      int hits = 0;
+      for (int r = 0; r < 4000; r++) {
+        Ray ray = new Ray();
+        ray.setDefault();
+        ray.o.set(random.nextDouble(), random.nextDouble(), random.nextDouble());
+        ray.d.set(random.nextGaussian(), random.nextGaussian(), random.nextGaussian());
+        if (r % 5 == 0) {
+          ray.d.set(r % 3 - 1, (r / 3) % 3 - 1, (r / 9) % 3 == 0 && r % 3 == 1 && (r / 3) % 3 == 1 ? 1 : (r / 9) % 3 - 1);
+        }
+        if (ray.d.lengthSquared() == 0) {
+          continue;
+        }
+        ray.d.normalize();
+        Ray expected = new Ray(ray);
+        int nearest = -1;
+        double[] distance = new double[count];
+        for (int i = 0; i < count; i++) {
+          expected.t = Double.POSITIVE_INFINITY;
+          boolean isHit = model.getQuads()[i].intersect(expected) && model.getTextures()[i].getColor(0.5, 0.5)[3] > 0;
+          distance[i] = isHit ? expected.tNext : Double.POSITIVE_INFINITY;
+          if (isHit && (nearest < 0 || distance[i] < distance[nearest] - 1e-9)) {
+            nearest = i;
+          }
+        }
+        Vector3 end = new Vector3(ray.o);
+        if (nearest >= 0) {
+          end.scaleAdd(distance[nearest], ray.d);
+        }
+        boolean isInside = Math.min(end.x, Math.min(end.y, end.z)) >= 0 && Math.max(end.x, Math.max(end.y, end.z)) <= 1;
+        boolean isHit = model.intersect(ray, null);
+        assertEquals(count + " quads, ray " + r, nearest >= 0 && isInside, isHit);
+        if (isHit) {
+          hits++;
+          assertEquals(distance[nearest], ray.distance, 1e-8);
+          assertEquals(model.getTextures()[nearest].getColor(0.5, 0.5)[1], ray.color.y, 0);
+          assertEquals(model.getQuads()[nearest].n.x, ray.getNormal().x, 0);
+        }
+      }
+      assertTrue(count == 1 || hits > 20);
     }
   }
 }

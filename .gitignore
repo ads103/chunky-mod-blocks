@@ -6,3 +6,4 @@ build/
 out/
 logs/
 tools/game-oracle/classes/
+__pycache__/

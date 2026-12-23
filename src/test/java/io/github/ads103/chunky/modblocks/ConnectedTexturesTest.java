@@ -32,6 +32,7 @@ import se.llbit.chunky.resources.BitmapImage;
 import se.llbit.json.JsonParser;
 import se.llbit.math.Octree;
 import se.llbit.math.Quad;
+import se.llbit.math.Ray;
 import se.llbit.math.Vector3;
 import se.llbit.math.Vector3i;
 import se.llbit.nbt.CompoundTag;
@@ -49,6 +50,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** Textures that depend on the blocks next to a block, from the files of a mod to the octree of a scene. */
 public class ConnectedTexturesTest {
@@ -166,31 +168,28 @@ public class ConnectedTexturesTest {
     assertEquals("", tile(palette, octree, 6, 5, 5, -1, 0, 0));
   }
 
+  /** @return The height of a block there, 0 if there is nothing */
+  private double height(int x, int y, int z, double dx, double dz) {
+    Ray ray = new Ray();
+    ray.setDefault();
+    ray.o.set(dx, 1, dz);
+    ray.d.set(0, -1, 0);
+    return ((ModBlock) octree.getBlock(x, y, z, palette)).getModel().intersect(ray, null) ? 1 - ray.distance : 0;
+  }
+
   /** @return The heights of the corners of the surface in 1/63 from the north west clockwise, and the number of quads */
   private String fluid(int x, int y, int z) {
-    QuadModel model = (QuadModel) ((ModBlock) octree.getBlock(x, y, z, palette)).getModel();
-    double[] height = {-1, -1, -1, -1};
-    for (int i = 0; i < model.getQuads().length; i++) {
-      Quad q = model.getQuads()[i];
-      if (q.n.y > 0.1) {
-        boolean isWhole = (model.getTextures()[i].getBitmap().getPixel(0, 0) >>> 24) != 0
-          && (model.getTextures()[i].getBitmap().getPixel(1, 0) >>> 24) != 0
-          && (model.getTextures()[i].getBitmap().getPixel(0, 1) >>> 24) != 0;
-        for (int corner = 0; corner < (isWhole ? 4 : 3); corner++) {
-          double cx = q.o.x + (corner & 1) * q.xv.x + (corner >> 1) * q.yv.x;
-          double cy = q.o.y + (corner & 1) * q.xv.y + (corner >> 1) * q.yv.y;
-          double cz = q.o.z + (corner & 1) * q.xv.z + (corner >> 1) * q.yv.z;
-          int index = cz < 0.5 ? (int) cx : 3 - (int) cx;
-          org.junit.Assert.assertTrue("both triangles meet", height[index] < 0 || Math.abs(height[index] - cy) < 1e-9);
-          height[index] = cy;
-        }
-      }
-    }
+    double[][] corners = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     StringBuilder result = new StringBuilder();
-    for (double h : height) {
-      result.append(h < 0 ? "- " : Math.round(h * 63) + " ");
+    for (double[] corner : corners) {
+      // The surface is flat next to a corner, so its height there follows from two points close to it.
+      double cx = 0.5 - corner[0];
+      double cz = 0.5 - corner[1];
+      double near = height(x, y, z, corner[0] + cx * 0.1, corner[1] + cz * 0.1);
+      double far = height(x, y, z, corner[0] + cx * 0.2, corner[1] + cz * 0.2);
+      result.append(Math.round((2 * near - far) * 63)).append(' ');
     }
-    return result + "| " + model.getQuads().length;
+    return result + "| " + ((QuadModel) ((ModBlock) octree.getBlock(x, y, z, palette)).getModel()).getQuads().length;
   }
 
   @Test
@@ -216,7 +215,7 @@ public class ConnectedTexturesTest {
     // With air on two sides: (10 * 8/9 + 0 + 0) / 12
     assertEquals("47 47 47 47 | 7", fluid(12, 5, 5));
     assertEquals("the same if it was not changed", "47 47 47 47 | 7", fluid(12, 5, 5));
-    assertEquals("full below the same fluid, without surface", "- - - - | 4", fluid(8, 5, 4));
+    assertEquals("full below the same fluid, without surface", "0 0 0 0 | 4", fluid(8, 5, 4));
     assertEquals("without bottom", "47 47 47 47 | 6", fluid(8, 6, 4));
     // On one side as high as the full block. On the other there is air: (7/9 + 0 + 0) / 3
     assertEquals("63 16 16 63 | 6", fluid(9, 5, 4));
@@ -233,6 +232,11 @@ public class ConnectedTexturesTest {
     finish();
     // The corner with three sources: (3 * 10 * 8/9 + 7/9) / 31. With one of them: (10 * 8/9 + 7/9) / 13. No source: 7/9 / 3
     assertEquals("two triangles from two sides, the bottom and two sides", "56 47 16 47 | 7", fluid(5, 5, 5));
+    // There are no gaps between the triangles.
+    for (int i = 0; i < 1000; i++) {
+      assertTrue(height(5, 5, 5, 0.001 + i / 1002.0, 0.001 + i / 1002.0) > 0.2);
+      assertTrue(height(5, 5, 5, 0.001 + i / 1002.0, 0.999 - i / 1002.0) > 0.2);
+    }
   }
 
   @Test

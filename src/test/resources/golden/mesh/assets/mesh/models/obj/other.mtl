@@ -1,0 +1,13 @@
+# materials
+newmtl side
+Kd 1.0 1.0 1.0
+map_Kd mesh:block/d
+
+newmtl top
+Kd 1 1 1
+Ka 0.1 0.1 0.1
+forge_TintIndex 0
+map_Kd -s 1 1 1 #top
+
+newmtl fixed
+map_Kd mesh:block/c

@@ -18,15 +18,10 @@
 package io.github.ads103.chunky.modblocks;
 
 import se.llbit.chunky.model.Tint;
-import se.llbit.chunky.resources.BitmapImage;
 import se.llbit.chunky.resources.Texture;
 import se.llbit.math.Quad;
 import se.llbit.math.Vector3;
 import se.llbit.math.Vector4;
-
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.IntBinaryOperator;
 
 /**
  * The shape of the fluids of mods, which the game makes with code: the heights of the four corners are the average of
@@ -45,10 +40,6 @@ final class FluidModel {
   private static final int NO_SURFACE = 1 << 24;
   private static final int NO_BOTTOM = 1 << 25;
   private static final int NO_SIDE = 1 << 26;
-  /** Rows of a texture that is cut off along a line, for each row of the texture. */
-  private static final int FINER = 8;
-
-  private static final Map<Object, Texture> cutTextures = new ConcurrentHashMap<>();
 
   private final Texture still;
   private final Texture side;
@@ -63,10 +54,6 @@ final class FluidModel {
     this.part = part;
     this.tint = tint;
     this.level = level;
-  }
-
-  static void reset() {
-    cutTextures.clear();
   }
 
   /**
@@ -180,23 +167,30 @@ final class FluidModel {
     for (int i = 0; i < 4; i++) {
       height[i] = (look >> (i * 6) & STEPS) / (double) STEPS;
     }
+    MeshQuads mesh = new MeshQuads();
     if ((look & NO_BOTTOM) == 0) {
-      baked.add(new Quad(new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1), new Vector4(0, 1, 1, 0)), still, tint);
+      mesh.add(still, tint, new double[] {0, 0, 0, 0, 0}, new double[] {1, 0, 0, 1, 0}, new double[] {1, 0, 1, 1, 1},
+        new double[] {0, 0, 1, 0, 1});
     }
+    double[][] surface = new double[4][];
     for (int i = 0; i < 4; i++) {
+      double x = CORNERS[i][0];
+      double z = CORNERS[i][1];
+      surface[i] = new double[] {x, height[i], z, x, z};
+      int next = (i + 1) % 4;
       if ((look & NO_SIDE << i) == 0) {
-        addSide(baked, CORNERS[(i + 1) % 4], CORNERS[i], height[(i + 1) % 4], height[i]);
+        double top = part - height[i] * part;
+        double topNext = part - height[next] * part;
+        mesh.add(side, tint, new double[] {CORNERS[next][0], 0, CORNERS[next][1], 0, part}, new double[] {x, 0, z, part, part},
+          new double[] {x, height[i], z, part, top}, new double[] {CORNERS[next][0], height[next], CORNERS[next][1], 0, topNext});
       }
     }
     if ((look & NO_SURFACE) == 0) {
-      if (Math.abs(height[0] + height[2] - height[1] - height[3]) < 1e-9) {
-        addSurface(baked, still, 3, height);
-      } else {
-        // Two triangles. A quad is a parallelogram, so the other half of each is cut off.
-        addSurface(baked, cut(still, "lower left", 1, still.getWidth(), (x, y) -> x - y), 3, height);
-        addSurface(baked, cut(still, "upper right", 1, still.getWidth(), (x, y) -> y - x), 1, height);
-      }
+      // From above and from below.
+      mesh.add(still, tint, surface[0], surface[3], surface[2], surface[1]);
+      mesh.add(still, tint, surface[0], surface[1], surface[2], surface[3]);
     }
+    mesh.addTo(baked);
     // One of the textures looks around for the whole fluid.
     if (baked.textures.isEmpty()) {
       baked.add(new Quad(new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1), new Vector4(0, 1, 0, 1)),
@@ -204,61 +198,5 @@ final class FluidModel {
     }
     baked.textures.set(0, ContextTexture.fluid(this, baked.textures.get(0)));
     return baked;
-  }
-
-  /** @param at The corner where the quad begins. The next corner and the one before are at the ends of its sides. */
-  private void addSurface(ModBaker.Baked baked, Texture texture, int at, double[] height) {
-    int next = (at + 3) % 4;
-    int before = (at + 1) % 4;
-    Vector3 origin = new Vector3(CORNERS[at][0], height[at], CORNERS[at][1]);
-    Vector3 alongX = new Vector3(CORNERS[next][0], height[next], CORNERS[next][1]);
-    Vector3 alongZ = new Vector3(CORNERS[before][0], height[before], CORNERS[before][1]);
-    double u = CORNERS[at][0];
-    double v = 1 - CORNERS[at][1];
-    // From above and from below. The second quad begins at the end of the first side.
-    baked.add(new Quad(origin, alongX, alongZ, new Vector4(u, 1 - u, v, 1 - v)), texture, tint);
-    Vector3 last = new Vector3(alongX.x + alongZ.x - origin.x, alongX.y + alongZ.y - origin.y, alongX.z + alongZ.z - origin.z);
-    baked.add(new Quad(alongX, origin, last, new Vector4(1 - u, u, v, 1 - v)), texture, tint);
-  }
-
-  private void addSide(ModBaker.Baked baked, int[] left, int[] right, double leftHeight, double rightHeight) {
-    double height = Math.max(leftHeight, rightHeight);
-    if (height <= 0) {
-      return;
-    }
-    Texture texture = side;
-    double width = part;
-    double bottom = 1 - part;
-    if (leftHeight != rightHeight) {
-      int size = Math.max(1, (int) Math.round(side.getWidth() * part));
-      int rows = size * FINER;
-      texture = cut(side, leftHeight + " " + rightHeight, FINER, size,
-        (x, y) -> rows - y - 0.5 < rows * (leftHeight + (rightHeight - leftHeight) * (x + 0.5) / size) ? 0 : 1);
-      width = 1;
-      bottom = 0;
-    }
-    baked.add(new Quad(new Vector3(left[0], 0, left[1]), new Vector3(right[0], 0, right[1]), new Vector3(left[0], height, left[1]),
-      new Vector4(0, width, bottom, bottom + height * (1 - bottom))), texture, tint);
-  }
-
-  private record Cut(Texture texture, String shape) {
-  }
-
-  /**
-   * @param finer Rows of the result for each row of the texture
-   * @param size  How much of the texture is used, from the top left corner
-   * @param shape Is more than 0 for the pixels that are cut off
-   */
-  private static Texture cut(Texture texture, String shape, int finer, int size, IntBinaryOperator isCut) {
-    return cutTextures.computeIfAbsent(new Cut(texture, shape), k -> {
-      BitmapImage from = texture.getBitmap();
-      BitmapImage image = new BitmapImage(size, size * finer);
-      for (int y = 0; y < image.height; y++) {
-        for (int x = 0; x < size; x++) {
-          image.setPixel(x, y, isCut.applyAsInt(x, y) > 0 ? 0 : from.getPixel(x, Math.min(from.height - 1, y / finer)));
-        }
-      }
-      return new Texture(image);
-    });
   }
 }

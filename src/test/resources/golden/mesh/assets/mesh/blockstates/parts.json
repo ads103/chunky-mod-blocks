@@ -1,0 +1,1 @@
+{"variants":{"x=0,y=0":{"model":"mesh:block/parts"},"x=90,y=0":{"model":"mesh:block/parts","x":90},"x=0,y=90":{"model":"mesh:block/parts","y":90},"x=270,y=180":{"model":"mesh:block/parts","x":270,"y":180}}}

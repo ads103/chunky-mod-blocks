@@ -216,7 +216,7 @@ final class AthenaModel {
     ModelData.Element box = new ModelData.Element();
     System.arraycopy(new double[] {x0, y0, z0}, 0, box.from, 0, 3);
     System.arraycopy(new double[] {x1, y1, z1}, 0, box.to, 0, 3);
-    Quad quad = ModBaker.shared(ModBaker.bakeFace(box, side, null, turn, 0, 0, false));
+    Quad quad = ModBaker.shared(ModBaker.bakeFace(box, side, null, turn, Matrix.IDENTITY, 0, 0, false));
     result.add(quad, texture.apply(quad), Tint.NONE);
   }
 

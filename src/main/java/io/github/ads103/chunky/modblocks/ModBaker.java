@@ -26,6 +26,7 @@ import se.llbit.math.Vector4;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -244,11 +245,14 @@ public final class ModBaker {
         baked = previous;
       }
     }
+    return baked;
+  }
+
+  /** Log what is wrong with a model, once for each block that is drawn with it. */
+  static void logProblem(String blockName, Baked baked) {
     if (baked.problem != null) {
-      // Each block that uses the model is named once, as before the models were shared.
       ModModels.warnOnce("Block " + blockName + baked.problem);
     }
-    return baked;
   }
 
   private static Baked doBake(String tintHint, ModBlockStates.ModelRef ref) {
@@ -259,7 +263,7 @@ public final class ModBaker {
       addPlaceholder(baked, null);
       return baked;
     }
-    bakeModel(baked, model, null, tintHint, ref);
+    bakeModel(baked, model, null, Matrix.IDENTITY, tintHint, ref);
     baked.translucent = model.isTranslucent();
     if (model.unsupportedLoader != null) {
       // Loaders of single mods. There are too many to know them all, and new ones all the time.
@@ -349,26 +353,78 @@ public final class ModBaker {
   }
 
   /**
-   * @param around The model that this one is a part of, if textures that are missing here can be there
+   * @param around    The model that this one is a part of, if textures that are missing here can be there
+   * @param transform Of the model that this one is a part of
    */
-  private static void bakeModel(Baked baked, ModelData model, ModelData around, String tintHint,
+  private static void bakeModel(Baked baked, ModelData model, ModelData around, Matrix transform, String tintHint,
       ModBlockStates.ModelRef ref) {
+    Matrix place = model.transform == Matrix.IDENTITY ? transform : transform.times(model.transform);
     for (ModelData.Element element : model.elements) {
-      bakeElement(baked, model, around, element, tintHint, ref);
+      bakeElement(baked, model, around, element, place, tintHint, ref);
     }
-    for (ModelData child : model.children) {
+    if (model.mesh != null) {
+      // For these the game has the origin of the transform in the center of the block.
+      bakeMesh(baked, model, around, transform.times(model.transform.around(0.5, 0.5, 0.5)), tintHint, ref);
+    }
+    for (ModelData.Part part : model.children) {
+      ModelData child = part.model();
       if (model.unsupportedLoader == null) {
-        bakeModel(baked, child, null, tintHint, ref);
+        if (model.isVisible(part.name())) {
+          bakeModel(baked, child, null, place, tintHint, ref);
+        }
         continue;
       }
       // Some mods draw all models of a file together, others choose one of them (for a table that has a table
       // next to it, for example). So don't draw a model where another one is already.
-      Baked part = new Baked();
-      bakeModel(part, child, model, tintHint, ref);
-      if (!part.textures.contains(ModTextures.MISSING) && !isInstead(part, baked)) {
-        baked.addAll(part);
+      Baked quads = new Baked();
+      bakeModel(quads, child, model, place, tintHint, ref);
+      if (!quads.textures.contains(ModTextures.MISSING) && !isInstead(quads, baked)) {
+        baked.addAll(quads);
       }
     }
+  }
+
+  private static void bakeMesh(Baked baked, ModelData model, ModelData around, Matrix place, String tintHint,
+      ModBlockStates.ModelRef ref) {
+    MeshQuads mesh = new MeshQuads();
+    Map<ObjModel.Material, Texture> textures = new HashMap<>();
+    Map<ObjModel.Material, Tint> tints = new HashMap<>();
+    for (ObjModel.Face face : model.mesh.model().faces) {
+      if (!model.isVisible(face.group()) || face.object() != null && !model.isVisible(face.group() + "/" + face.object())) {
+        continue;
+      }
+      ObjModel.Material material = face.material();
+      Texture texture = textures.computeIfAbsent(material, m -> {
+        String name = textureName(model, around, m.texture());
+        Texture found = name == null ? ModTextures.MISSING : ModTextures.get(ResourceLocation.parse(name));
+        return found == ModTextures.MISSING ? particleTexture(model) : found;
+      });
+      Tint tint = tints.computeIfAbsent(material,
+        m -> tintFor(tintHint, String.valueOf(textureName(model, around, m.texture())), m.tintIndex(), m.color()));
+      double[][] corners = new double[face.corners().length][];
+      for (int i = 0; i < corners.length; i++) {
+        double[] c = face.corners()[i];
+        double[] position = place.apply(c[0], c[1], c[2]);
+        rotateModel(position, ref.x, ref.y);
+        corners[i] = new double[] {position[0], position[1], position[2], c[3], model.mesh.flipped() ? 1 - c[4] : c[4]};
+      }
+      mesh.add(texture, tint, corners);
+    }
+    Baked quads = new Baked();
+    mesh.addTo(quads);
+    int opaqueSides = 0;
+    for (int i = 0; i < quads.quads.size(); i++) {
+      int side = coveredSide(quads.quads.get(i));
+      opaqueSides |= side >= 0 && ModTextures.isOpaque(quads.textures.get(i)) ? 1 << side : 0;
+    }
+    quads.fullOpaqueCube = opaqueSides == 0b111111;
+    baked.addAll(quads);
+  }
+
+  /** @return The name of the texture, or null if it is a variable that is not known */
+  private static String textureName(ModelData model, ModelData around, String reference) {
+    String name = model.resolveTexture(reference);
+    return name == null && around != null ? around.resolveTexture(reference) : name;
   }
 
   /** @return True if the parts have solid surfaces at the same places, so the game does not draw both of them */
@@ -386,7 +442,7 @@ public final class ModBaker {
   }
 
   /** @return The smallest and the largest coordinates of a quad */
-  private static double[][] bounds(Quad quad) {
+  static double[][] bounds(Quad quad) {
     double[] origin = {quad.o.x, quad.o.y, quad.o.z};
     double[] xv = {quad.xv.x, quad.xv.y, quad.xv.z};
     double[] yv = {quad.yv.x, quad.yv.y, quad.yv.z};
@@ -417,7 +473,7 @@ public final class ModBaker {
   }
 
   private static void bakeElement(Baked baked, ModelData model, ModelData around, ModelData.Element element,
-      String tintHint, ModBlockStates.ModelRef ref) {
+      Matrix place, String tintHint, ModBlockStates.ModelRef ref) {
     int faces = 0;
     boolean opaqueFaces = true;
     for (ModelData.Direction direction : ModelData.Direction.values()) {
@@ -425,10 +481,7 @@ public final class ModBaker {
       if (face == null) {
         continue;
       }
-      String textureName = model.resolveTexture(face.texture);
-      if (textureName == null && around != null) {
-        textureName = around.resolveTexture(face.texture);
-      }
+      String textureName = textureName(model, around, face.texture);
       ModTextures.Connected connected = null;
       Texture texture;
       if (textureName == null || textureName.isEmpty()) {
@@ -444,19 +497,27 @@ public final class ModBaker {
         texture = particleTexture(model);
       }
 
-      Quad quad = bakeFace(element, direction, face.uv, face.rotation, ref.x, ref.y, ref.uvlock);
+      Quad quad = bakeFace(element, direction, face.uv, face.rotation, place, ref.x, ref.y, ref.uvlock);
       if (quad == null) {
         continue;
       }
       faces++;
+      Tint tint = tintFor(tintHint, textureName, face.tintIndex, face.color);
+      if (!MeshQuads.isRectangle(quad)) {
+        // The transform made it slanted.
+        MeshQuads mesh = new MeshQuads();
+        mesh.add(texture, tint, quad);
+        mesh.addTo(baked);
+        continue;
+      }
       if (connected != null && !connected.rule().equals(ConnectionRule.NEVER)) {
         texture = ContextTexture.connected(connected.tiles(), connected.rule(), quad);
       }
       opaqueFaces &= ModTextures.isOpaque(texture);
 
-      baked.add(shared(quad), texture, tintFor(tintHint, textureName, face));
+      baked.add(shared(quad), texture, tint);
     }
-    if (element.isFullCube() && faces == 6 && opaqueFaces) {
+    if (element.isFullCube() && place == Matrix.IDENTITY && faces == 6 && opaqueFaces) {
       baked.fullOpaqueCube = true;
     }
   }
@@ -487,11 +548,11 @@ public final class ModBaker {
     return "";
   }
 
-  private static Tint tintFor(String tintHint, String textureName, ModelData.Face face) {
-    if (face.color != 0xFFFFFFFF && (face.color & 0xFFFFFF) != 0xFFFFFF) {
-      return new Tint(face.color | 0xFF000000);
+  private static Tint tintFor(String tintHint, String textureName, int tintIndex, int color) {
+    if ((color & 0xFFFFFF) != 0xFFFFFF) {
+      return new Tint(color | 0xFF000000);
     }
-    if (face.tintIndex < 0) {
+    if (tintIndex < 0) {
       return Tint.NONE;
     }
     // The game asks the code of the block for the color of the tint. Chunky can't, so guess from
@@ -511,13 +572,14 @@ public final class ModBaker {
    *
    * @param uv        Texture area (u0, v0, u1, v1) in pixels of a 16x16 texture or null for the default
    * @param rotation  Rotation of the texture on the face in degrees
+   * @param place     Moves the model before it is rotated
    * @param xRotation Rotation of the model around the x axis in degrees
    * @param yRotation Rotation of the model around the y axis in degrees
    * @param uvLock    Keep the texture where it is when the model is rotated
    * @return The quad, or null if the face has no area
    */
   static Quad bakeFace(ModelData.Element element, ModelData.Direction direction, double[] uv,
-      int rotation, int xRotation, int yRotation, boolean uvLock) {
+      int rotation, Matrix place, int xRotation, int yRotation, boolean uvLock) {
     double[] from = element.from;
     double[] to = element.to;
     if (uv == null) {
@@ -526,14 +588,17 @@ public final class ModBaker {
 
     // Corners in the order top left, bottom left, bottom right, top right as seen from outside.
     double[][] corners = corners(direction, from, to);
-    for (double[] corner : corners) {
+    for (int corner = 0; corner < corners.length; corner++) {
       if (element.rotation != null) {
-        rotateElement(corner, element.rotation);
+        rotateElement(corners[corner], element.rotation);
       }
       for (int i = 0; i < 3; i++) {
-        corner[i] /= 16;
+        corners[corner][i] /= 16;
       }
-      rotateModel(corner, xRotation, yRotation);
+      if (place != Matrix.IDENTITY) {
+        corners[corner] = place.apply(corners[corner][0], corners[corner][1], corners[corner][2]);
+      }
+      rotateModel(corners[corner], xRotation, yRotation);
     }
 
     // The corners of the texture area in the same order. A rotated texture moves the corners: the

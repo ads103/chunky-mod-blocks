@@ -1,0 +1,1 @@
+{"loader":"neoforge:obj","model":"mesh:models/obj/wedge.obj","flip_v":true,"textures":{"side":"mesh:block/a","top":"mesh:block/b","particle":"mesh:block/a"},"transform":{"translation":[0.25,-0.125,0.5]}}

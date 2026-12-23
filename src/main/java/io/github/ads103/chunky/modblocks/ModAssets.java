@@ -176,6 +176,7 @@ public final class ModAssets {
     }
     ZipPool.closeAll();
     ModTextures.reset();
+    ObjModel.reset();
     ModModels.reset();
     ModBlockStates.reset();
     ModBaker.reset();

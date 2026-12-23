@@ -64,6 +64,10 @@ public class GameBake {
   static final List<Object[]> sources = new ArrayList<>(); // {ZipFile|File}
   static final Map<String, Object> index = new HashMap<>(); // path -> ZipFile or File
 
+  static boolean isUsed(String file) {
+    return file.startsWith("assets/") && (file.endsWith(".json") || file.endsWith(".obj") || file.endsWith(".mtl"));
+  }
+
   static void addSource(String path) throws IOException {
     File f = new File(path);
     if (f.isDirectory()) {
@@ -71,7 +75,7 @@ public class GameBake {
       try (var walk = Files.walk(root)) {
         walk.filter(Files::isRegularFile).forEach(p -> {
           String rel = root.relativize(p).toString().replace(File.separatorChar, '/');
-          if (rel.startsWith("assets/") && rel.endsWith(".json")) {
+          if (isUsed(rel)) {
             index.putIfAbsent(rel, p.toFile());
           }
         });
@@ -83,7 +87,7 @@ public class GameBake {
         while (entries.hasMoreElements()) {
           ZipEntry e = entries.nextElement();
           String n = e.getName();
-          if (n.startsWith("assets/") && n.endsWith(".json")) {
+          if (isUsed(n)) {
             index.putIfAbsent(n, zip);
           }
         }

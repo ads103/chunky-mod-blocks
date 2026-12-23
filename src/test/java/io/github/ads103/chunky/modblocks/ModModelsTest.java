@@ -167,8 +167,8 @@ public class ModModelsTest {
 
   @Test
   public void unsupportedLoadersAreRemembered() throws IOException {
-    write("assets/t/models/block/obj.json", "{\"loader\":\"neoforge:obj\",\"model\":\"t:models/x.obj\"}");
-    assertEquals("neoforge:obj", model("t:block/obj").unsupportedLoader);
+    write("assets/t/models/block/obj.json", "{\"loader\":\"other:shape\",\"model\":\"t:models/x\"}");
+    assertEquals("other:shape", model("t:block/obj").unsupportedLoader);
   }
 
   private static final String CUBE_ELEMENT = "{\"from\":[0,0,0],\"to\":[16,16,16],\"faces\":{\"up\":{\"texture\":\"#tex\"}}}";
@@ -184,9 +184,9 @@ public class ModModelsTest {
     ModelData comp = model("t:block/comp");
     assertTrue("the elements of the composite model itself are not used", comp.elements.isEmpty());
     assertEquals(2, comp.children.size());
-    assertEquals("t:block/own", comp.children.get(0).resolveTexture("#tex"));
+    assertEquals("t:block/own", comp.children.get(0).model().resolveTexture("#tex"));
     assertNull("a child does not see the texture variables of the composite model",
-      comp.children.get(1).resolveTexture("#tex"));
+      comp.children.get(1).model().resolveTexture("#tex"));
     assertEquals("t:block/p", comp.resolveTexture("#particle"));
     assertTrue(comp.hasGeometry());
   }
@@ -200,7 +200,7 @@ public class ModModelsTest {
     ModelData sep = model("t:block/sep");
     assertTrue(sep.elements.isEmpty());
     assertEquals(1, sep.children.size());
-    assertEquals("t:block/b", sep.children.get(0).resolveTexture("#tex"));
+    assertEquals("t:block/b", sep.children.get(0).model().resolveTexture("#tex"));
   }
 
   @Test

@@ -62,7 +62,7 @@ public final class ModTextures {
   public static void reset() {
     cache.clear();
     opaque.clear();
-    FluidModel.reset();
+    MeshQuads.reset();
   }
 
   /**

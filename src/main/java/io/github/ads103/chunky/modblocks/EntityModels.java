@@ -143,7 +143,7 @@ final class EntityModels {
     if (ceiling && attached) {
       shape.box(14, 6, -6, -6, 0, 12, 6, 0);
     } else {
-      double[] board = shape.place;
+      Matrix board = shape.place;
       for (int side = -1; side <= 1; side += 2) {
         for (int chain = 0; chain < 2; chain++) {
           shape.translate(side * 5 / 16.0, -6 / 16.0, 0);
@@ -176,7 +176,7 @@ final class EntityModels {
     shape.rotate(0, 90);
     shape.turnInBlock(2, 180 + turn);
     shape.box(0, head ? 0 : 22, 0, 0, 0, 16, 16, 6);
-    double[] mattress = shape.place;
+    Matrix mattress = shape.place;
     for (int leg = 0; leg < 2; leg++) {
       shape.rotate(2, (leg == 0 ? 0 : 90) + (head ? 90 : 0) + (leg == 1 && !head ? 180 : 0));
       shape.rotate(0, 90);
@@ -211,8 +211,8 @@ final class EntityModels {
     /** The size of the texture that the positions in it are for. The image can be larger. */
     private final double width;
     private final double height;
-    /** Where the boxes go: three rows of a matrix with four columns. */
-    double[] place = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    /** Where the boxes go. */
+    private Matrix place = Matrix.IDENTITY;
 
     Shape(Texture texture, double width, double height) {
       this.texture = texture;
@@ -220,56 +220,29 @@ final class EntityModels {
       this.height = height;
     }
 
-    private void apply(double[] m) {
-      double[] result = new double[12];
-      for (int row = 0; row < 3; row++) {
-        for (int column = 0; column < 4; column++) {
-          double sum = column == 3 ? place[row * 4 + 3] : 0;
-          for (int i = 0; i < 3; i++) {
-            sum += place[row * 4 + i] * m[i * 4 + column];
-          }
-          result[row * 4 + column] = sum;
-        }
-      }
-      place = result;
-    }
-
     void translate(double x, double y, double z) {
-      apply(new double[] {1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z});
+      place = place.times(Matrix.translation(x, y, z));
     }
 
     void scale(double x, double y, double z) {
-      apply(new double[] {x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0});
+      place = place.times(Matrix.scale(x, y, z));
     }
 
     /** @param axis 0 for x, 1 for y, 2 for z */
     void rotate(int axis, double degrees) {
-      double sin = Math.sin(Math.toRadians(degrees));
-      double cos = Math.cos(Math.toRadians(degrees));
-      int a = (axis + 1) % 3;
-      int b = (axis + 2) % 3;
-      double[] m = new double[12];
-      m[axis * 4 + axis] = 1;
-      m[a * 4 + a] = cos;
-      m[a * 4 + b] = -sin;
-      m[b * 4 + a] = sin;
-      m[b * 4 + b] = cos;
-      apply(m);
+      place = place.times(Matrix.rotation(axis, degrees));
     }
 
     /** Rotate around the center of the block. */
     void turnInBlock(int axis, double degrees) {
-      translate(0.5, 0.5, 0.5);
-      rotate(axis, degrees);
-      translate(-0.5, -0.5, -0.5);
+      place = place.times(Matrix.rotation(axis, degrees).around(0.5, 0.5, 0.5));
     }
 
     private Vector3 point(double x, double y, double z) {
-      double[] p = new double[3];
-      for (int row = 0; row < 3; row++) {
-        double value = (place[row * 4] * x + place[row * 4 + 1] * y + place[row * 4 + 2] * z) / 16 + place[row * 4 + 3];
+      double[] p = place.apply(x / 16, y / 16, z / 16);
+      for (int axis = 0; axis < 3; axis++) {
         // What is on the border of the block shall be exactly there.
-        p[row] = Math.abs(value - Math.rint(value)) < 1e-9 ? Math.rint(value) : value;
+        p[axis] = Math.abs(p[axis] - Math.rint(p[axis])) < 1e-9 ? Math.rint(p[axis]) : p[axis];
       }
       return new Vector3(p[0], p[1], p[2]);
     }

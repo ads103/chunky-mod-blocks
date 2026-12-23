@@ -1,0 +1,1 @@
+{"loader":"neoforge:composite","textures":{"side":"mesh:block/a","top":"mesh:block/b","particle":"mesh:block/a"},"children":{"a":{"parent":"mesh:block/hidden"},"b":{"parent":"mesh:block/elements_turned","textures":{"side":"mesh:block/d"}}}}

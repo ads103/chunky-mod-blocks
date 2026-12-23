@@ -38,11 +38,31 @@ MINECRAFT_JAR=/path/to/client-1.21.1.jar tools/compare-with-game.sh out.jsonl /p
 `compare-with-game.sh` takes the same things as the plugin's "More mods" list (a mods folder, jars, folders).
 The sources must be the same for both, or the comparison shows the differences between them.
 
-`tools/game-oracle/make-golden.sh` rebuilds `src/test/resources/golden` (a small synthetic pack that is
-checked by `ModBakerGoldenTest` in every test run, and what the game makes of it).
+`tools/game-oracle/make-golden.sh` rebuilds `src/test/resources/golden` (small synthetic packs that are
+checked by `ModBakerGoldenTest` and `MeshGoldenTest` in every test run, and what the game makes of them).
+
+### 3D models
+
+A second program, `MeshBake`, runs the model loaders of NeoForge themselves (`ObjLoader`, `CompositeModel`,
+`ElementsModel`, `SeparateTransformsModel`). It is for models in OBJ files, for models that are moved or turned
+(`transform`) and for hidden parts (`visibility`). To compare all of these in a mod pack:
+
+```
+tools/game-oracle/compare-meshes.sh /path/to/mods /path/to/client-1.21.1.jar
+```
+
+The plugin turns triangles into rectangles, because Chunky only knows those, so there are no corners to compare.
+`MeshComparison` looks at both models instead: 300 rays go from random directions to random places of the surface, and
+have to see the same place of the same texture at the same distance, with the same color. All textures are replaced by
+rulers for that, their pixels tell where they are. For a ray that is next to an edge both sides of the edge are right.
+
+Mods for Fabric (`porting_lib:loader`) and Forge 1.20.1 use the same files, this works with them as well. Loaders of
+mods can't be run here, they are listed as failed.
+
+### Shapes in the code of the game
 
 Some blocks have no model files because the game draws them with code: signs, chests, beds and shulker boxes. The
-second program, `EntityShapes`, writes down the shapes of these for all states of the blocks.
+third program, `EntityShapes`, writes down the shapes of these for all states of the blocks.
 `EntityModelsTest` compares them with those of the plugin. `make-golden.sh` runs this too.
 
 ## What a line of the dump is
@@ -77,8 +97,8 @@ Not covered:
 * Culling, ambient occlusion, shading, render types, item models, anything about how the quads are drawn.
 * **Model loaders**: `neoforge:composite` (each child is baked as a model of its own with its own textures, like
   NeoForge's `CompositeModel` does), `neoforge:separate_transforms` (the `base` model) and `neoforge:empty` are
-  emulated. For every other loader (OBJ, glTF, models made by code of the mod) the game's geometry is not
-  available here, those references are only counted.
+  emulated in `GameBake`, `MeshBake` runs the real ones and the one for OBJ files. For every other loader (glTF,
+  models made by code of the mod) the game's geometry is not available here, those references are only counted.
 * The tool is not the game: the sprite is a stand-in that maps texture coordinates to themselves (so the
   1.21 shrink of texture coordinates against bleeding is not applied), NeoForge's access transformers are
   not applied (a helper class in the game's package gets at the deserializers), `FMLEnvironment` is a stub.
@@ -94,8 +114,12 @@ Not covered:
 
 | file | what |
 |---|---|
-| `src/GameBake.java` | the program |
+| `src/GameBake.java` | the program for models made of cuboids |
+| `src/MeshBake.java` | the program for 3D models, transforms and hidden parts |
+| `src/EntityShapes.java` | the program for the shapes that are in the code of the game |
 | `src/net/minecraft/client/renderer/block/model/GameModelAccess.java` | in the game's package, to reach package-private constructors of its JSON deserializers |
-| `src/net/neoforged/fml/loading/FMLEnvironment.java` | stand-in for the class of the mod loader that can not start outside of the launcher |
+| `src/net/neoforged/fml/loading/FMLEnvironment.java`, `src/net/minecraft/client/Minecraft.java`, `src/net/minecraft/client/resources/model/ModelBakery.java` | stand-ins for classes that only work in the running game |
+| `make-public.py` | makes the constructors of six classes of the game public, like NeoForge does when the game starts |
 | `classpath.sh`, `build.sh`, `bake.sh` | setup and running |
-| `make-golden-pack.py`, `make-golden-dump.py`, `make-golden.sh` | the synthetic pack and the golden file of the tests |
+| `extract-meshes.py`, `compare-meshes.sh` | the comparison of the 3D models of a mod pack |
+| `make-golden-pack.py`, `make-mesh-pack.py`, `make-golden-dump.py`, `make-golden.sh` | the synthetic packs and the golden files of the tests |

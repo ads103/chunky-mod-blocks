@@ -37,9 +37,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * Loads block models from model JSON files (<code>assets/&lt;namespace&gt;/models/...</code>) of
  * mods and resource packs, including their parents.
  *
- * <p>The model loaders of NeoForge that only combine other models are supported (composite,
- * separate transforms, empty). The shape of models with other loaders is made by the code of a mod. Of
- * those, what is in their files is loaded: normal elements, and other models that they contain or name.
+ * <p>The model loaders of NeoForge are supported: those that combine other models (composite, separate
+ * transforms, empty) and the one for OBJ files. The shape of models with other loaders is made by the code of a
+ * mod. Of those, what is in their files is loaded: normal elements, and other models that they contain or name.
  */
 public final class ModModels {
   private static final int MAX_PARENT_DEPTH = 16;
@@ -52,10 +52,12 @@ public final class ModModels {
     "neoforge:separate_transforms", "forge:separate_transforms"));
   private static final Set<String> EMPTY_LOADERS = new HashSet<>(Arrays.asList(
     "neoforge:empty", "forge:empty"));
+  private static final Set<String> OBJ_LOADERS = new HashSet<>(Arrays.asList(
+    "neoforge:obj", "forge:obj", "porting_lib:obj"));
 
   /** What a model file has for other purposes than its shape. */
   private static final Set<String> NOT_PARTS = new HashSet<>(Arrays.asList(
-    "loader", "parent", "textures", "elements", "display", "groups", "overrides"));
+    "loader", "parent", "textures", "elements", "display", "groups", "overrides", "transform", "visibility"));
 
   private static final Map<ResourceLocation, Optional<ModelData>> models = new ConcurrentHashMap<>();
   private static final Set<String> warned = ConcurrentHashMap.newKeySet();
@@ -203,7 +205,8 @@ public final class ModModels {
 
   static ModelData fromJson(ResourceLocation location, JsonObject object, int depth) {
     ModelData data = new ModelData(location);
-    String loader = object.get("loader").asString("");
+    JsonValue loaderName = object.get("loader").isUnknown() ? object.get("porting_lib:loader") : object.get("loader");
+    String loader = loaderName.isObject() ? loaderName.object().get("id").asString("") : loaderName.asString("");
 
     String parent = object.get("parent").asString("");
     if (!parent.isEmpty()) {
@@ -225,6 +228,7 @@ public final class ModModels {
     if (!loader.isEmpty()) {
       // A loader of its own replaces what the parent's loader makes.
       data.children.clear();
+      data.mesh = null;
       data.customGeometry = false;
       data.empty = false;
       data.unsupportedLoader = null;
@@ -257,6 +261,13 @@ public final class ModModels {
       }
     }
 
+    if (!object.get("transform").isUnknown()) {
+      data.transform = Matrix.fromJson(object.get("transform"));
+    }
+    for (JsonMember part : object.get("visibility").object()) {
+      data.visibility.put(part.name, part.value.asBoolean(true));
+    }
+
     String renderType = object.get("render_type").asString("");
     if (!renderType.isEmpty()) {
       data.renderType = renderType;
@@ -265,14 +276,17 @@ public final class ModModels {
     // The loaders that combine models. NeoForge draws only what they combine: the elements of the
     // model itself and of its parents are not used, and each child is a model of its own that only
     // sees its own texture variables (the textures of the composite model are for its particle).
-    if (COMPOSITE_LOADERS.contains(loader)) {
+    if (OBJ_LOADERS.contains(loader) || isMesh(object.get("model"))) {
+      data.customGeometry = true;
+      data.mesh = readMesh(object, OBJ_LOADERS.contains(loader));
+    } else if (COMPOSITE_LOADERS.contains(loader)) {
       data.customGeometry = true;
       JsonValue children = object.get("children");
       if (children.isObject()) {
         for (JsonMember child : children.object()) {
           ModelData childData = fromJsonOrLocation(location, child.value, depth + 1);
           if (childData != null) {
-            data.children.add(childData);
+            data.children.add(new ModelData.Part(child.name, childData));
           }
         }
       }
@@ -281,7 +295,7 @@ public final class ModModels {
       data.customGeometry = true;
       ModelData base = fromJsonOrLocation(location, object.get("base"), depth + 1);
       if (base != null) {
-        data.children.add(base);
+        data.children.add(new ModelData.Part("base", base));
       }
     } else if (EMPTY_LOADERS.contains(loader)) {
       data.customGeometry = true;
@@ -289,7 +303,8 @@ public final class ModModels {
     } else if (loader.equals("fusion:model")) {
       // Normal elements. What is special is that textures can go on in the blocks next to this one.
       readConnections(data, object.get("connections"));
-    } else if (!ELEMENT_LOADERS.contains(loader)) {
+    }
+    if (!isKnown(loader)) {
       data.unsupportedLoader = loader;
       findParts(data, object, depth, true);
     }
@@ -297,6 +312,27 @@ public final class ModModels {
       data.elements.clear();
     }
     return data;
+  }
+
+  private static boolean isKnown(String loader) {
+    return ELEMENT_LOADERS.contains(loader) || OBJ_LOADERS.contains(loader) || COMPOSITE_LOADERS.contains(loader)
+      || SEPARATE_TRANSFORM_LOADERS.contains(loader) || EMPTY_LOADERS.contains(loader) || loader.equals("fusion:model");
+  }
+
+  /** @return True if this is the name of an OBJ file. All loaders for these that are known have it as "model". */
+  private static boolean isMesh(JsonValue name) {
+    return name.asString("").toLowerCase().endsWith(".obj") && ModAssets.read(ObjModel.path(name.asString(""))) != null;
+  }
+
+  /** @param isSpecified True if the format says what is meant if the file does not tell how v counts */
+  private static ModelData.Mesh readMesh(JsonObject object, boolean isSpecified) {
+    String name = object.get("model").asString("");
+    ObjModel model = name.isEmpty() ? null : ObjModel.get(name, object.get("mtl_override").asString(""));
+    if (model == null) {
+      warnOnce("OBJ model " + name + " not found");
+      return null;
+    }
+    return new ModelData.Mesh(model, object.get("flip_v").asBoolean(!isSpecified));
   }
 
   private static void readConnections(ModelData data, JsonValue connections) {
@@ -328,7 +364,7 @@ public final class ModModels {
       JsonObject object = value.object();
       if (!top && (object.get("elements").isArray() || !object.get("parent").isUnknown()
         || !object.get("loader").isUnknown())) {
-        data.children.add(fromJson(data.location, object, depth + 1));
+        data.children.add(new ModelData.Part("", fromJson(data.location, object, depth + 1)));
         return;
       }
       for (JsonMember member : object) {
@@ -344,7 +380,7 @@ public final class ModModels {
       if (ModAssets.read(name.assetPath("models", ".json")) != null) {
         ModelData part = resolve(name, depth + 1);
         if (part != null) {
-          data.children.add(part);
+          data.children.add(new ModelData.Part("", part));
         }
       } else if (ModAssets.read(name.assetPath("textures", ".png")) != null) {
         data.otherTextures.add(name);
@@ -373,6 +409,9 @@ public final class ModModels {
     data.textures.putAll(parent.textures);
     data.elements.addAll(parent.elements);
     data.children.addAll(parent.children);
+    data.mesh = parent.mesh;
+    data.transform = parent.transform;
+    data.visibility.putAll(parent.visibility);
     data.connections.putAll(parent.connections);
     data.renderType = parent.renderType;
     data.empty = parent.empty;

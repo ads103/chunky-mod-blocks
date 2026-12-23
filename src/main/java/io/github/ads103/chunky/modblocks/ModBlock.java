@@ -168,6 +168,8 @@ public class ModBlock extends AbstractModelBlock {
     private final Quad[] quads;
     private final Texture[] textures;
     private final Tint[] tints;
+    /** null if there are only a few quads */
+    private final QuadBoxes boxes;
 
     Model(ModBaker.Baked baked) {
       this.quads = baked.quads.toArray(new Quad[0]);
@@ -176,6 +178,7 @@ public class ModBlock extends AbstractModelBlock {
       Collections.reverse(Arrays.asList(quads));
       Collections.reverse(Arrays.asList(textures));
       Collections.reverse(Arrays.asList(tints));
+      this.boxes = quads.length < QuadBoxes.MIN_QUADS ? null : new QuadBoxes(quads);
     }
 
     @Override
@@ -195,47 +198,74 @@ public class ModBlock extends AbstractModelBlock {
 
     @Override
     public boolean intersect(Ray ray, Scene scene) {
-      boolean hit = false;
+      double x = ray.o.x - Math.floor(ray.o.x + ray.d.x * Ray.OFFSET);
+      double y = ray.o.y - Math.floor(ray.o.y + ray.d.y * Ray.OFFSET);
+      double z = ray.o.z - Math.floor(ray.o.z + ray.d.z * Ray.OFFSET);
       double nearest = Double.POSITIVE_INFINITY;
+      int found = -1;
       float[] color = null;
-      Tint tint = Tint.NONE;
 
-      for (int i = 0; i < quads.length; ++i) {
-        Quad quad = quads[i];
-        // Quad.intersect only accepts hits closer than ray.t. A quad in the same plane as an earlier one
-        // must not win because of a rounding error, so it has to be closer by more than the tolerance.
-        ray.t = nearest - COPLANAR;
-        if (quad.intersect(ray)) {
-          float[] c = textures[i].getColor(ray.u, ray.v);
-          if (c[3] > Ray.EPSILON) {
-            nearest = ray.tNext;
-            tint = tints[i];
-            color = c;
-            if (quad.doubleSided) {
-              ray.orientNormal(quad.n);
-            } else {
-              ray.setNormal(quad.n);
+      if (boxes == null) {
+        for (int i = 0; i < quads.length; ++i) {
+          // Quad.intersect only accepts hits closer than ray.t. A quad in the same plane as an earlier one
+          // must not win because of a rounding error, so it has to be closer by more than the tolerance.
+          ray.t = nearest - COPLANAR;
+          if (quads[i].intersect(ray)) {
+            float[] c = textures[i].getColor(ray.u, ray.v);
+            if (c[3] > Ray.EPSILON) {
+              nearest = ray.tNext;
+              color = c;
+              found = i;
             }
-            hit = true;
           }
+        }
+      } else {
+        double ix = 1 / ray.d.x;
+        double iy = 1 / ray.d.y;
+        double iz = 1 / ray.d.z;
+        for (int box = 0; box < boxes.size(); ) {
+          if (!boxes.isHit(box, x, y, z, ix, iy, iz, nearest + COPLANAR)) {
+            box = boxes.next(box);
+            continue;
+          }
+          for (int number = boxes.first(box); number < boxes.last(box); number++) {
+            int i = boxes.quads[number];
+            // Here the quads come in another order.
+            ray.t = i < found ? nearest + COPLANAR : nearest - COPLANAR;
+            if (quads[i].intersect(ray)) {
+              float[] c = textures[i].getColor(ray.u, ray.v);
+              if (c[3] > Ray.EPSILON) {
+                nearest = ray.tNext;
+                color = c;
+                found = i;
+              }
+            }
+          }
+          box++;
         }
       }
       ray.t = nearest;
-
-      if (hit) {
-        double px = ray.o.x - Math.floor(ray.o.x + ray.d.x * Ray.OFFSET) + ray.d.x * nearest;
-        double py = ray.o.y - Math.floor(ray.o.y + ray.d.y * Ray.OFFSET) + ray.d.y * nearest;
-        double pz = ray.o.z - Math.floor(ray.o.z + ray.d.z * Ray.OFFSET) + ray.d.z * nearest;
-        if (px < E0 || px > E1 || py < E0 || py > E1 || pz < E0 || pz > E1) {
-          // Parts of the model outside of the block are not drawn.
-          return false;
-        }
-        ray.color.set(color);
-        tint.tint(ray.color, ray, scene);
-        ray.distance += nearest;
-        ray.o.scaleAdd(nearest, ray.d);
+      if (found < 0) {
+        return false;
       }
-      return hit;
+
+      if (quads[found].doubleSided) {
+        ray.orientNormal(quads[found].n);
+      } else {
+        ray.setNormal(quads[found].n);
+      }
+      x += ray.d.x * nearest;
+      y += ray.d.y * nearest;
+      z += ray.d.z * nearest;
+      if (x < E0 || x > E1 || y < E0 || y > E1 || z < E0 || z > E1) {
+        // Parts of the model outside of the block are not drawn.
+        return false;
+      }
+      ray.color.set(color);
+      tints[found].tint(ray.color, ray, scene);
+      ray.distance += nearest;
+      ray.o.scaleAdd(nearest, ray.d);
+      return true;
     }
   }
 }
