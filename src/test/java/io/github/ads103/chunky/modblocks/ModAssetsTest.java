@@ -179,4 +179,60 @@ public class ModAssetsTest {
     new File(game, "kubejs/server_scripts").mkdirs();
     assertTrue(ModAssets.detectRoots(new File(game, "saves/World")).isEmpty());
   }
+
+  /** Mods can contain other mods as jars, and those again others. */
+  @Test
+  public void jarsInsideOfJarsAreRead() throws IOException {
+    File deep = jar("deep.jar", "assets/deep/a.txt", "deep", "assets/inner/a.txt", "not this one");
+    File library = jar("library.jar", "com/example/Library.class", "x");
+    File inner = new File(folder.getRoot(), "inner.jar");
+    pack(inner, "assets/inner/a.txt", bytes("inner"), "assets/inner/b.txt", bytes("b"),
+      "META-INF/jarjar/deep.jar", Files.readAllBytes(deep.toPath()));
+    File outer = new File(folder.getRoot(), "outer.jar");
+    pack(outer, "assets/outer/a.txt", bytes("outer"), "META-INF/jars/broken.jar", bytes("not a jar"),
+      "META-INF/jars/directory.jar/x.txt", bytes("x"), "META-INF/jarjar/library.jar", Files.readAllBytes(library.toPath()),
+      "META-INF/jarjar/inner.jar", Files.readAllBytes(inner.toPath()));
+    ModAssets.configure(Collections.singletonList(outer), Collections.emptyList());
+    assertEquals("outer", read("assets/outer/a.txt"));
+    assertEquals("inner", read("assets/inner/a.txt"));
+    assertEquals("deep", read("assets/deep/a.txt"));
+    assertEquals("only the mods that a user installed are counted", 1, ModAssets.sourceCount());
+  }
+
+  private static void pack(File file, Object... pathAndContent) throws IOException {
+    try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(file))) {
+      for (int i = 0; i < pathAndContent.length; i += 2) {
+        zip.putNextEntry(new ZipEntry((String) pathAndContent[i]));
+        zip.write((byte[]) pathAndContent[i + 1]);
+        zip.closeEntry();
+      }
+    }
+  }
+
+  @Test
+  public void glassIsWhatModsTagAsGlass() throws IOException {
+    ModAssets.configure(Arrays.asList(
+      jar("a.jar", "assets/a/x.txt", "", "data/c/tags/block/glass_blocks/colorless.json", "{\"values\":[\"a:clear\","
+        + "{\"id\":\"b:optional\",\"required\":false},\"#c:others\"]}", "data/c/tags/block/glazed_terracotta.json", "{\"values\":[\"a:pot\"]}"),
+      dir("b", "assets/b/x.txt", "", "data/forge/tags/blocks/glass.json", "{\"values\":[\"b:old\"]}",
+        "data/minecraft/tags/blocks/impermeable.json", "{\"values\":[\"b:window\"]}")), Collections.emptyList());
+    for (String glass : new String[] {"a:clear", "b:optional", "b:old", "b:window"}) {
+      assertTrue(glass, ModAssets.isGlass(glass));
+    }
+    assertFalse(ModAssets.isGlass("a:pot"));
+    assertFalse(ModAssets.isGlass("a:looks_like_glass"));
+  }
+
+  @Test
+  public void packsThatAModpackLoadsForEverybodyAreFound() throws IOException {
+    File game = folder.newFolder("game");
+    File world = new File(game, "saves/world");
+    assertTrue(world.mkdirs());
+    dir("game/config/openloader/resources/folder", "assets/a/x.txt", "");
+    dir("game/config/openloader/resources/only_data", "data/a/x.txt", "");
+    Files.copy(jar("some.zip", "assets/b/x.txt", "").toPath(),
+      new File(game, "config/openloader/resources/some.zip").toPath());
+    assertEquals(Arrays.asList(new File(game, "config/openloader/resources/folder"),
+      new File(game, "config/openloader/resources/some.zip")), ModAssets.detectRoots(world));
+  }
 }

@@ -5,7 +5,7 @@
 . "$(dirname "$0")/classpath.sh"
 out="$here/build/offline-test-classes"
 rm -rf "$out" && mkdir -p "$out"
-"${JAVA_BIN}javac" -nowarn -d "$out" -cp "$here/build/classes/java/main:$CP:$JUNIT" $(find "$here/src/test/java" -name '*.java') 2>&1 | grep -v '^Note:'
+"${JAVA_BIN}javac" -nowarn -d "$out" -cp "$here/build/classes/java/main:$CP:$JUNIT" $(find "$here/src/test/java" -name '*.java') 2> "$out/errors.txt" || { cat "$out/errors.txt"; exit 1; }
 cp -r "$here/src/test/resources/." "$out/"
 if [ $# -eq 0 ]; then
   set -- $(cd "$here/src/test/java" && find . -name '*Test.java' | sed 's|^\./||; s|\.java$||; s|/|.|g' | sort)

@@ -40,7 +40,20 @@ public final class ModTextures {
   /** The texture of a texture that could not be loaded, like the game's missing texture. */
   public static final Texture MISSING = new Texture(createMissingImage());
 
-  private static final Map<ResourceLocation, Texture> cache = new ConcurrentHashMap<>();
+  /**
+   * The tiles of a texture that goes on in the blocks next to it.
+   *
+   * @param rule Where it goes on, null if the texture does not say it
+   */
+  record Connected(TileSet tiles, ConnectionRule rule) {
+  }
+
+  private record Entry(Texture texture, Connected connected) {
+  }
+
+  private static final Entry NOT_FOUND = new Entry(MISSING, null);
+
+  private static final Map<ResourceLocation, Entry> cache = new ConcurrentHashMap<>();
   private static final Map<Texture, Boolean> opaque = Collections.synchronizedMap(new IdentityHashMap<>());
 
   private ModTextures() {
@@ -56,35 +69,81 @@ public final class ModTextures {
    * @return The texture, or {@link #MISSING} if the texture can not be found
    */
   public static Texture get(ResourceLocation location) {
-    Texture texture = cache.get(location);
-    if (texture == null) {
-      texture = load(location);
-      Texture previous = cache.putIfAbsent(location, texture);
-      if (previous != null) {
-        texture = previous;
-      }
-    }
-    return texture;
+    return entry(location).texture;
   }
 
-  private static Texture load(ResourceLocation location) {
+  /** @return The tiles of the texture, null if it does not go on in other blocks */
+  static Connected connected(ResourceLocation location) {
+    return entry(location).connected;
+  }
+
+  private static Entry entry(ResourceLocation location) {
+    Entry entry = cache.get(location);
+    if (entry == null) {
+      entry = load(location);
+      Entry previous = cache.putIfAbsent(location, entry);
+      if (previous != null) {
+        entry = previous;
+      }
+    }
+    return entry;
+  }
+
+  private static Entry load(ResourceLocation location) {
     byte[] png = ModAssets.read(location.assetPath("textures", ".png"));
     if (png == null) {
       Log.warnf("Missing mod texture %s", location);
-      return MISSING;
+      return NOT_FOUND;
     }
     try {
       BitmapImage image = ImageLoader.read(new ByteArrayInputStream(png));
       if (image == null || image.width == 0 || image.height == 0) {
         Log.warnf("Mod texture %s is empty", location);
-        return MISSING;
+        return NOT_FOUND;
       }
       byte[] meta = ModAssets.read(location.assetPath("textures", ".png.mcmeta"));
-      return new Texture(firstFrame(image, meta));
+      Connected connected = meta == null ? null : readConnected(location, image, meta);
+      if (connected != null) {
+        return new Entry(connected.tiles.tile(0), connected);
+      }
+      return new Entry(new Texture(firstFrame(image, meta)), null);
     } catch (IOException | RuntimeException e) {
       Log.warnf("Could not load mod texture %s: %s", location, e.getMessage());
-      return MISSING;
+      return NOT_FOUND;
     }
+  }
+
+  /** Read what the libraries Fusion and CTM (ConnectedTexturesMod) store with a texture. */
+  private static Connected readConnected(ResourceLocation location, BitmapImage image, byte[] mcmeta) {
+    JsonObject meta;
+    try (JsonParser parser = new JsonParser(new ByteArrayInputStream(mcmeta))) {
+      meta = parser.parse().object();
+    } catch (IOException | JsonParser.SyntaxError | RuntimeException e) {
+      return null;
+    }
+    JsonObject fusion = meta.get("fusion").object();
+    String type = fusion.get("type").asString("");
+    if (type.equals("connecting") || type.equals("fusion:connecting")) {
+      String layout = fusion.get("layout").asString("full").toLowerCase();
+      TileSet tiles = TileSet.sheet(layout, meta.get("animation").isObject() ? TileSet.firstFrame(layout, image) : image);
+      if (tiles == null) {
+        ModModels.warnOnce("Texture " + location + ": unknown layout for connected textures: " + layout);
+        return null;
+      }
+      JsonValue rule = fusion.get("connections");
+      return new Connected(tiles, rule.isUnknown() ? null : ConnectionRule.fromFusion(rule));
+    }
+    JsonObject ctm = meta.get("ctm").object();
+    if (ctm.get("type").asString("").equalsIgnoreCase("ctm") && ModAssets.hasNamespace("ctm")) {
+      // Mods have this for the case that CTM is installed. Without it the game ignores it.
+      JsonValue textures = ctm.get("textures");
+      String sheet = textures.isArray() && textures.array().size() > 0 ? textures.array().get(0).asString("") : "";
+      if (!sheet.isEmpty()) {
+        ConnectionRule rule = ConnectionRule.fromCtm(ctm.get("extra").object());
+        return new Connected(TileSet.withSingle(firstFrame(image, mcmeta), get(ResourceLocation.parse(sheet)).getBitmap()), rule);
+      }
+    }
+    return null;
   }
 
   /**
@@ -134,6 +193,9 @@ public final class ModTextures {
    * @return True if no pixel of the texture is transparent
    */
   public static boolean isOpaque(Texture texture) {
+    if (texture instanceof ContextTexture) {
+      return ((ContextTexture) texture).isOpaque();
+    }
     Boolean known = opaque.get(texture);
     if (known != null) {
       return known;
@@ -147,6 +209,20 @@ public final class ModTextures {
     }
     opaque.put(texture, result);
     return result;
+  }
+
+  /** @return True if one can see through much of the texture like through colored glass */
+  static boolean isTranslucent(Texture texture) {
+    if (isOpaque(texture)) {
+      return false;
+    }
+    int[] data = texture.getBitmap().data;
+    int count = 0;
+    for (int argb : data) {
+      int alpha = argb >>> 24;
+      count += alpha > 0 && alpha < 0xFF ? 1 : 0;
+    }
+    return count * 4 >= data.length;
   }
 
   private static BitmapImage createMissingImage() {

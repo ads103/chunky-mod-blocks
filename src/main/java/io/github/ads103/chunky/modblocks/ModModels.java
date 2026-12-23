@@ -28,19 +28,18 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.Map;
 
 /**
  * Loads block models from model JSON files (<code>assets/&lt;namespace&gt;/models/...</code>) of
  * mods and resource packs, including their parents.
  *
  * <p>The model loaders of NeoForge that only combine other models are supported (composite,
- * separate transforms, empty). Models of other loaders are loaded as far as they use the normal
- * format ({@code elements}), their special geometry (OBJ models, models made by code, ...) is not
- * available.
+ * separate transforms, empty). The shape of models with other loaders is made by the code of a mod. Of
+ * those, what is in their files is loaded: normal elements, and other models that they contain or name.
  */
 public final class ModModels {
   private static final int MAX_PARENT_DEPTH = 16;
@@ -54,8 +53,14 @@ public final class ModModels {
   private static final Set<String> EMPTY_LOADERS = new HashSet<>(Arrays.asList(
     "neoforge:empty", "forge:empty"));
 
+  /** What a model file has for other purposes than its shape. */
+  private static final Set<String> NOT_PARTS = new HashSet<>(Arrays.asList(
+    "loader", "parent", "textures", "elements", "display", "groups", "overrides"));
+
   private static final Map<ResourceLocation, Optional<ModelData>> models = new ConcurrentHashMap<>();
   private static final Set<String> warned = ConcurrentHashMap.newKeySet();
+  /** The models that are being loaded by this thread, to find loops. */
+  private static final ThreadLocal<Set<ResourceLocation>> resolving = ThreadLocal.withInitial(HashSet::new);
 
   private ModModels() {
   }
@@ -86,13 +91,20 @@ public final class ModModels {
       warnOnce("Model " + location + " has too many parents (or its parents form a loop)");
       return null;
     }
+    if (!resolving.get().add(location)) {
+      return null; // it contains itself
+    }
     ModelData model = null;
-    byte[] data = ModAssets.read(location.assetPath("models", ".json"));
-    if (data != null) {
-      JsonObject object = parse(data, location.toString());
-      if (object != null) {
-        model = fromJson(location, object, depth);
+    try {
+      byte[] data = ModAssets.read(location.assetPath("models", ".json"));
+      if (data != null) {
+        JsonObject object = parse(data, location.toString());
+        if (object != null) {
+          model = fromJson(location, object, depth);
+        }
       }
+    } finally {
+      resolving.get().remove(location);
     }
     models.putIfAbsent(location, Optional.ofNullable(model));
     return model;
@@ -216,6 +228,7 @@ public final class ModModels {
       data.customGeometry = false;
       data.empty = false;
       data.unsupportedLoader = null;
+      data.otherTextures.clear();
     }
 
     JsonValue textures = object.get("textures");
@@ -273,13 +286,70 @@ public final class ModModels {
     } else if (EMPTY_LOADERS.contains(loader)) {
       data.customGeometry = true;
       data.empty = true;
+    } else if (loader.equals("fusion:model")) {
+      // Normal elements. What is special is that textures can go on in the blocks next to this one.
+      readConnections(data, object.get("connections"));
     } else if (!ELEMENT_LOADERS.contains(loader)) {
       data.unsupportedLoader = loader;
+      findParts(data, object, depth, true);
     }
     if (data.customGeometry) {
       data.elements.clear();
     }
     return data;
+  }
+
+  private static void readConnections(ModelData data, JsonValue connections) {
+    if (connections.isArray() || !connections.object().get("type").isUnknown()) {
+      data.connections.put("default", ConnectionRule.fromFusion(connections));
+      return;
+    }
+    for (JsonMember entry : connections.object()) {
+      String reference = entry.value.asString("");
+      if (reference.isEmpty()) {
+        data.connections.put(entry.name, ConnectionRule.fromFusion(entry.value));
+      } else {
+        data.connections.put(entry.name, reference.startsWith("#") ? reference.substring(1) : reference);
+      }
+    }
+  }
+
+  /**
+   * Find what can be drawn in the file of a loader that is not known. The shape of such a model is made by
+   * the code of a mod, but most of them make it from normal models and textures that are in the file or
+   * that it names.
+   */
+  private static void findParts(ModelData data, JsonValue value, int depth, boolean top) {
+    if (value.isArray()) {
+      for (JsonValue entry : value.array()) {
+        findParts(data, entry, depth, false);
+      }
+    } else if (value.isObject()) {
+      JsonObject object = value.object();
+      if (!top && (object.get("elements").isArray() || !object.get("parent").isUnknown()
+        || !object.get("loader").isUnknown())) {
+        data.children.add(fromJson(data.location, object, depth + 1));
+        return;
+      }
+      for (JsonMember member : object) {
+        if (!top || !NOT_PARTS.contains(member.name)) {
+          findParts(data, member.value, depth, false);
+        }
+      }
+    } else if (!value.asString("").isEmpty()) {
+      ResourceLocation name = ResourceLocation.parse(value.asString(""));
+      if (name.equals(data.location)) {
+        return;
+      }
+      if (ModAssets.read(name.assetPath("models", ".json")) != null) {
+        ModelData part = resolve(name, depth + 1);
+        if (part != null) {
+          data.children.add(part);
+        }
+      } else if (ModAssets.read(name.assetPath("textures", ".png")) != null) {
+        data.otherTextures.add(name);
+      }
+    }
   }
 
   /** The parent models that NeoForge (and Forge before it) provides without a file. */
@@ -303,11 +373,13 @@ public final class ModModels {
     data.textures.putAll(parent.textures);
     data.elements.addAll(parent.elements);
     data.children.addAll(parent.children);
+    data.connections.putAll(parent.connections);
     data.renderType = parent.renderType;
     data.empty = parent.empty;
     data.customGeometry = parent.customGeometry;
     data.builtinEntity = parent.builtinEntity;
     data.unsupportedLoader = parent.unsupportedLoader;
+    data.otherTextures.addAll(parent.otherTextures);
   }
 
   private static ModelData.Element parseElement(JsonObject object, ResourceLocation model) {
@@ -361,6 +433,10 @@ public final class ModModels {
     int rotation = Math.floorMod(object.get("rotation").asInt(0), 360);
     face.rotation = rotation - rotation % 90;
     face.tintIndex = object.get("tintindex").asInt(-1);
+    String connections = object.get("connections").asString("");
+    if (!connections.isEmpty()) {
+      face.connections = connections;
+    }
 
     JsonValue extra = object.get("neoforge_data");
     if (!extra.isObject()) {

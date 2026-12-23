@@ -17,13 +17,18 @@
  */
 package io.github.ads103.chunky.modblocks;
 
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import se.llbit.chunky.resources.LayeredResourcePacks;
 import se.llbit.chunky.resources.MinecraftFinder;
+import se.llbit.json.JsonObject;
+import se.llbit.json.JsonValue;
 import se.llbit.log.Log;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -32,12 +37,16 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -131,6 +140,17 @@ public final class ModAssets {
     if (new File(kubeJs, "assets").isDirectory()) {
       roots.add(kubeJs);
     }
+    // Modpacks have packs for everybody who plays them in the folders of the mods that load such packs
+    // (Open Loader, Paxi, Global Packs).
+    for (String folder : new String[] {"config/openloader/packs", "config/openloader/resources",
+        "config/paxi/resourcepacks", "global_packs/required_resources"}) {
+      File[] packs = new File(gameDirectory, folder).listFiles(
+        f -> new File(f, "assets").isDirectory() || f.getName().toLowerCase().endsWith(".zip"));
+      if (packs != null) {
+        Arrays.sort(packs, Comparator.comparing(File::getName));
+        roots.addAll(Arrays.asList(packs));
+      }
+    }
     // Mods that make models and textures while the game starts (Moonlight Lib: Supplementaries,
     // Amendments, ...) keep them in generated resource packs that the game loads from here.
     File[] generated = new File(gameDirectory, "dynamic-resource-pack-cache").listFiles(
@@ -218,6 +238,43 @@ public final class ModAssets {
     return null;
   }
 
+  /** @return True if the mods say with a block tag that this is glass */
+  static boolean isGlass(String blockName) {
+    return index().glass().contains(blockName);
+  }
+
+  /**
+   * Find the texture of a block whose files do not say which one it is: the one whose name has all words of
+   * the name of the block, and not much else.
+   *
+   * @return null if there is none
+   */
+  static ResourceLocation findTexture(ResourceLocation name) {
+    Set<String> words = words(name.path.substring(name.path.lastIndexOf('/') + 1));
+    String best = null;
+    int bestScore = Integer.MAX_VALUE;
+    for (String texture : index().textures(name.namespace)) {
+      Set<String> have = words(texture);
+      if (have.containsAll(words)) {
+        // The name of a texture for one side has a word more. Front and side look better than the bottom.
+        int score = (have.size() - words.size()) * 10 + texture.length()
+          + (have.contains("side") || have.contains("front") || have.contains("all") ? -9 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          best = texture;
+        }
+      }
+    }
+    return best == null ? null : new ResourceLocation(name.namespace, best);
+  }
+
+  private static Set<String> words(String path) {
+    Set<String> words = new LinkedHashSet<>(Arrays.asList(path.split("[/_]")));
+    words.remove("block");
+    words.remove("");
+    return words;
+  }
+
   static boolean isSafe(String path) {
     return !path.isEmpty()
       && !path.startsWith("/")
@@ -294,14 +351,23 @@ public final class ModAssets {
     for (File root : roots) {
       sources.addAll(expand(root));
     }
+    int count = sources.size();
 
-    // Scanning a jar means reading its directory, so use all cores for that.
+    // Scanning a jar means reading its directory, so use all cores for that. Mods can contain other mods as
+    // jars. They come last, a mod that is installed itself is preferred.
     Map<Source, Map<String, Integer>> scans = new HashMap<>();
-    List<Map<String, Integer>> results = new ArrayList<>(Collections.nCopies(sources.size(), null));
-    java.util.stream.IntStream.range(0, sources.size()).parallel()
-      .forEach(i -> results.set(i, sources.get(i).scan()));
-    for (int i = 0; i < sources.size(); i++) {
-      scans.put(sources.get(i), results.get(i));
+    for (List<Source> next = sources; !next.isEmpty(); ) {
+      List<Source> current = next;
+      List<Map<String, Integer>> results = new ArrayList<>(Collections.nCopies(current.size(), null));
+      java.util.stream.IntStream.range(0, current.size()).parallel()
+        .forEach(i -> results.set(i, current.get(i).scan()));
+      next = new ArrayList<>();
+      for (int i = 0; i < current.size(); i++) {
+        scans.put(current.get(i), results.get(i));
+        next.addAll(current.get(i).nested);
+      }
+      sources = new ArrayList<>(sources);
+      sources.addAll(next);
     }
 
     // namespace -> sources, the source with the most files in a namespace first.
@@ -317,9 +383,9 @@ public final class ModAssets {
         (Source s) -> -scans.get(s).getOrDefault(namespace, 0)));
     }
 
-    Log.infof("Indexed %d mod asset sources with %d namespaces in %d ms", sources.size(),
+    Log.infof("Indexed %d mod asset sources with %d namespaces in %d ms", count,
       byNamespace.size(), (System.nanoTime() - start) / 1_000_000);
-    return new Index(byNamespace, sources.size());
+    return new Index(byNamespace, sources, count);
   }
 
   /**
@@ -357,10 +423,46 @@ public final class ModAssets {
   private static final class Index {
     final Map<String, List<Source>> byNamespace;
     final int sourceCount;
+    private final List<Source> sources;
+    private final Map<String, List<String>> textures = new ConcurrentHashMap<>();
+    private Set<String> glass = null;
 
-    Index(Map<String, List<Source>> byNamespace, int sourceCount) {
+    Index(Map<String, List<Source>> byNamespace, List<Source> sources, int sourceCount) {
       this.byNamespace = byNamespace;
       this.sourceCount = sourceCount;
+      this.sources = sources;
+    }
+
+    synchronized Set<String> glass() {
+      if (glass == null) {
+        glass = new HashSet<>();
+        for (Source source : sources) {
+          for (String file : source.glassTags) {
+            byte[] data = source.read(file);
+            JsonObject tag = data == null ? null : ModModels.parse(data, file);
+            if (tag != null) {
+              for (JsonValue value : tag.get("values").array()) {
+                // An entry can be an object if it is optional. Other tags (#) of this kind are read anyway.
+                glass.add(value.isObject() ? value.object().get("id").asString("") : value.asString(""));
+              }
+            }
+          }
+        }
+      }
+      return glass;
+    }
+
+    /** @return The names of the block textures of a mod */
+    List<String> textures(String namespace) {
+      return textures.computeIfAbsent(namespace, k -> {
+        List<String> names = new ArrayList<>();
+        for (Source source : sourcesFor(namespace)) {
+          names.addAll(source.list("assets/" + namespace + "/textures/block/", ".png"));
+        }
+        names.replaceAll(name -> "block/" + name);
+        Collections.sort(names);
+        return names;
+      });
     }
 
     List<Source> sourcesFor(String namespace) {
@@ -370,8 +472,51 @@ public final class ModAssets {
 
   /** A place resources can be read from. */
   abstract static class Source {
+    /** The names that mod loaders and Minecraft have for the tags with all glass blocks. */
+    private static final Pattern GLASS_TAG = Pattern.compile(
+      "data/(?:c|forge|minecraft)/tags/blocks?/(?:glass(?:_blocks)?(?:/.*)?|impermeable)\\.json");
+
+    /** Files of tags that contain glass, found by {@link #scan()}. */
+    final List<String> glassTags = new ArrayList<>();
+    /** Jars inside of this one, found by {@link #scan()}. */
+    final List<Source> nested = new ArrayList<>();
+
     /** @return The number of files per namespace in this source. */
     abstract Map<String, Integer> scan();
+
+    /** @return The names of the files in a folder and below, without the folder and the extension */
+    abstract List<String> list(String folder, String extension);
+
+    /**
+     * Open a jar inside of this one. It is kept in memory, so jars without assets (most of them are libraries)
+     * are dropped again.
+     */
+    final void addNested(Path jar) {
+      try {
+        FileSystem files = FileSystems.newFileSystem(jar);
+        Path root = files.getPath("/");
+        if (Files.isDirectory(root.resolve("assets")) || Files.isDirectory(root.resolve("META-INF/jars"))
+          || Files.isDirectory(root.resolve("META-INF/jarjar"))) {
+          nested.add(new DirSource(root));
+        } else {
+          files.close();
+        }
+      } catch (IOException | RuntimeException e) {
+        Log.warnf("Could not read %s in %s: %s", jar, this, e.getMessage());
+      }
+    }
+
+    /** Look at one file while scanning. */
+    final void see(String name, Map<String, Integer> counts) {
+      if (name.startsWith("assets/")) {
+        int slash = name.indexOf('/', 7);
+        if (slash > 7) {
+          counts.merge(name.substring(7, slash), 1, Integer::sum);
+        }
+      } else if (name.startsWith("data/") && GLASS_TAG.matcher(name).matches()) {
+        glassTags.add(name);
+      }
+    }
 
     /** @return The bytes of the resource or null if the source does not have it. */
     abstract byte[] read(String path);
@@ -380,6 +525,12 @@ public final class ModAssets {
   /** A mod jar or zip file. */
   static final class JarSource extends Source {
     private final File file;
+    /**
+     * The hash codes of the names of all files, null as long as they are not known. Hundreds of mods can have
+     * files in the same namespace (many have some for Minecraft), and opening a jar just to see that it does not
+     * have a file takes long.
+     */
+    private volatile IntOpenHashSet names = null;
 
     JarSource(File file) {
       this.file = file;
@@ -388,17 +539,26 @@ public final class ModAssets {
     @Override
     Map<String, Integer> scan() {
       Map<String, Integer> counts = new HashMap<>();
+      IntOpenHashSet names = new IntOpenHashSet();
       try (ZipFile zip = new ZipFile(file)) {
+        List<String> jars = new ArrayList<>();
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
           ZipEntry entry = entries.nextElement();
-          String name = entry.getName();
-          if (entry.isDirectory() || !name.startsWith("assets/")) {
-            continue;
+          if (!entry.isDirectory()) {
+            see(entry.getName(), counts);
+            names.add(entry.getName().hashCode());
+            if (entry.getName().endsWith(".jar")) {
+              jars.add(entry.getName());
+            }
           }
-          int slash = name.indexOf('/', 7);
-          if (slash > 7) {
-            counts.merge(name.substring(7, slash), 1, Integer::sum);
+        }
+        this.names = names;
+        if (!jars.isEmpty()) {
+          try (FileSystem files = FileSystems.newFileSystem(file.toPath())) {
+            for (String jar : jars) {
+              addNested(files.getPath(jar));
+            }
           }
         }
       } catch (IOException | RuntimeException e) {
@@ -408,7 +568,23 @@ public final class ModAssets {
     }
 
     @Override
+    List<String> list(String folder, String extension) {
+      try (ZipFile zip = new ZipFile(file)) {
+        return zip.stream().map(ZipEntry::getName)
+          .filter(name -> name.startsWith(folder) && name.endsWith(extension))
+          .map(name -> name.substring(folder.length(), name.length() - extension.length()))
+          .collect(Collectors.toList());
+      } catch (IOException | RuntimeException e) {
+        return Collections.emptyList();
+      }
+    }
+
+    @Override
     byte[] read(String path) {
+      IntOpenHashSet names = this.names;
+      if (names != null && !names.contains(path.hashCode())) {
+        return null;
+      }
       try {
         return ZipPool.read(file, path);
       } catch (IOException | RuntimeException e) {
@@ -434,20 +610,38 @@ public final class ModAssets {
     @Override
     Map<String, Integer> scan() {
       Map<String, Integer> counts = new HashMap<>();
-      Path assets = root.resolve("assets");
-      try (java.util.stream.Stream<Path> namespaces = Files.list(assets)) {
-        namespaces.filter(Files::isDirectory).forEach(namespace -> {
-          try (java.util.stream.Stream<Path> files = Files.walk(namespace)) {
-            counts.put(namespace.getFileName().toString(),
-              (int) files.filter(Files::isRegularFile).count());
-          } catch (IOException e) {
-            // ignore this namespace
-          }
-        });
-      } catch (IOException e) {
-        Log.warnf("Could not read %s: %s", assets, e.getMessage());
+      for (String folder : new String[] {"assets", "data"}) {
+        for (String name : list(folder, "")) {
+          see(folder + name, counts);
+        }
+      }
+      Path jars = root.resolve("META-INF");
+      if (Files.isDirectory(jars)) {
+        try (java.util.stream.Stream<Path> files = Files.walk(jars)) {
+          files.filter(f -> f.toString().endsWith(".jar") && Files.isRegularFile(f)).forEach(this::addNested);
+        } catch (IOException | RuntimeException e) {
+          Log.warnf("Could not read %s: %s", jars, e.getMessage());
+        }
       }
       return counts;
+    }
+
+    @Override
+    List<String> list(String folder, String extension) {
+      Path start = root.resolve(folder);
+      if (!Files.isDirectory(start)) {
+        return Collections.emptyList();
+      }
+      try (java.util.stream.Stream<Path> files = Files.walk(start)) {
+        // The names in jars have slashes, also on Windows.
+        return files.filter(Files::isRegularFile).map(file -> start.relativize(file).toString().replace('\\', '/'))
+          .filter(name -> name.endsWith(extension))
+          .map(name -> (folder.endsWith("/") ? "" : "/") + name.substring(0, name.length() - extension.length()))
+          .collect(Collectors.toList());
+      } catch (IOException | RuntimeException e) {
+        Log.warnf("Could not read %s: %s", start, e.getMessage());
+        return Collections.emptyList();
+      }
     }
 
     @Override

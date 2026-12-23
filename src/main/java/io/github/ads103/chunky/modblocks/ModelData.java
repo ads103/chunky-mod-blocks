@@ -18,9 +18,11 @@
 package io.github.ads103.chunky.modblocks;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A block model from a model JSON file with its parents applied: the textures of the model and the
@@ -77,6 +79,8 @@ public final class ModelData {
     public int blockLight = 0;
     /** Color multiplier (ARGB), from the NeoForge face data. */
     public int color = 0xFFFFFFFF;
+    /** Name of the rule in {@link ModelData#connections} that is used for this face, null for the usual one. */
+    String connections = null;
   }
 
   /** A cuboid. Coordinates are in pixels, a block is 16 pixels wide. */
@@ -99,6 +103,11 @@ public final class ModelData {
   /** Models that are drawn together with this one (composite models). */
   public final List<ModelData> children = new ArrayList<>();
   public String renderType = null;
+  /**
+   * Where textures go on in the blocks next to this one: a {@link ConnectionRule} for a texture variable, a
+   * texture or "default", or the name of another entry.
+   */
+  final Map<String, Object> connections = new LinkedHashMap<>();
   /** True if the model has no geometry on purpose. */
   public boolean empty = false;
   /**
@@ -108,6 +117,8 @@ public final class ModelData {
   public boolean customGeometry = false;
   /** The name of a model loader that Chunky can't use, if the model uses one. */
   public String unsupportedLoader = null;
+  /** Textures that the file of an unknown loader names, apart from the {@link #textures}. */
+  final List<ResourceLocation> otherTextures = new ArrayList<>();
   /** True if the model is drawn by code in the game (chests, signs, ...). */
   public boolean builtinEntity = false;
 
@@ -134,6 +145,45 @@ public final class ModelData {
       return null;
     }
     return name;
+  }
+
+  /** @return Where the texture of a face goes on in other blocks, null if this model does not say it */
+  ConnectionRule connectionRule(Face face) {
+    if (connections.isEmpty()) {
+      return null;
+    }
+    String name = withoutHash(face.connections != null ? face.connections : face.texture);
+    for (Set<String> seen = new HashSet<>(); seen.add(name); ) {
+      Object rule = connections.get(name);
+      if (rule instanceof ConnectionRule) {
+        return (ConnectionRule) rule;
+      }
+      if (rule != null) {
+        name = (String) rule;
+      } else if (textures.containsKey(name)) {
+        name = withoutHash(textures.get(name));
+      } else {
+        name = "default";
+      }
+    }
+    return null;
+  }
+
+  private static String withoutHash(String name) {
+    return name.startsWith("#") ? name.substring(1) : name;
+  }
+
+  /** @return True if one can see through this model or a part of it like through colored glass */
+  boolean isTranslucent() {
+    if (renderType != null && renderType.contains("translucent")) {
+      return true;
+    }
+    for (ModelData child : children) {
+      if (child.isTranslucent()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** @return True if this model or one of its children has geometry. */

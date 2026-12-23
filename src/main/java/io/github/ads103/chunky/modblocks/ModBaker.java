@@ -43,8 +43,12 @@ public final class ModBaker {
     public final List<Tint> tints = new ArrayList<>();
     /** True if the models contain a full cube without transparency (the block hides what is behind it). */
     public boolean fullOpaqueCube = false;
-    /** True if the models could not be drawn exactly and a cube was drawn instead. */
+    /** True if the models could not be drawn exactly. */
     public boolean approximated = false;
+    /** True if there is only a cube that stands for a model that could not be drawn at all. */
+    boolean placeholder = false;
+    /** True if one can see through a model like through colored glass. */
+    boolean translucent = false;
     /** What is wrong with the model, to be logged after the name of the block, or null. */
     private String problem = null;
 
@@ -60,6 +64,11 @@ public final class ModBaker {
       tints.addAll(other.tints);
       fullOpaqueCube |= other.fullOpaqueCube;
       approximated |= other.approximated;
+      translucent |= other.translucent;
+    }
+
+    boolean isTranslucent() {
+      return translucent || textures.stream().anyMatch(ModTextures::isTranslucent);
     }
   }
 
@@ -71,8 +80,9 @@ public final class ModBaker {
    * models can share them. This takes the memory that a big pack needs from 4.7 GB to 1.3 GB.
    */
   private static final Map<QuadKey, Quad> quads = new ConcurrentHashMap<>();
-  /** The models of a block state together, by the models. Many block states have the same models. */
-  private static final Map<List<Baked>, ModelCells> cells = new ConcurrentHashMap<>();
+  /** The models of a block state together. Many block states have the same models. */
+  private static final Map<Together, ModelCells> cells = new ConcurrentHashMap<>();
+  private static final Map<Look, ModelCells> looks = new ConcurrentHashMap<>();
 
   private ModBaker() {
   }
@@ -81,6 +91,8 @@ public final class ModBaker {
     cache.clear();
     quads.clear();
     cells.clear();
+    looks.clear();
+    ContextTexture.reset();
   }
 
   /** The values that make a quad (the baker only makes single sided quads), for finding equal ones. */
@@ -109,20 +121,99 @@ public final class ModBaker {
     return previous != null ? previous : quad;
   }
 
+  /** What happens to the sides between two blocks of the same kind. */
+  enum InnerSides {
+    DRAWN, HIDDEN_IF_TRANSLUCENT, HIDDEN
+  }
+
+  private record Together(List<Baked> models, InnerSides innerSides) {
+  }
+
   /**
    * Put the models of a block state together and sort the quads by the cell that they are in.
    *
    * @param models Results of {@link #bake}
    */
-  static ModelCells combine(List<Baked> models) {
-    return cells.computeIfAbsent(models, key -> {
-      if (key.size() == 1) {
-        return ModelCells.split(key.get(0));
+  static ModelCells combine(List<Baked> models, InnerSides innerSides) {
+    return cells.computeIfAbsent(new Together(models, innerSides), key -> {
+      Baked all;
+      if (models.size() == 1) {
+        all = models.get(0);
+      } else {
+        all = new Baked();
+        // A cube that stands for one part of a block would hide the parts that can be drawn.
+        boolean hasParts = models.stream().anyMatch(model -> !model.placeholder && !model.quads.isEmpty());
+        for (Baked model : models) {
+          if (model.placeholder && hasParts) {
+            all.approximated = true;
+          } else {
+            all.addAll(model);
+          }
+        }
       }
-      Baked all = new Baked();
-      key.forEach(all::addAll);
+      if (!all.fullOpaqueCube && (innerSides == InnerSides.HIDDEN
+        || innerSides == InnerSides.HIDDEN_IF_TRANSLUCENT && all.isTranslucent())) {
+        all = hideInnerSides(all);
+      }
       return ModelCells.split(all);
     });
+  }
+
+  /**
+   * The game does not draw the sides between two blocks of glass, ice and the like. If the model is a cube,
+   * make its sides disappear next to the same block.
+   */
+  private static Baked hideInnerSides(Baked model) {
+    int[] sides = new int[model.quads.size()];
+    int found = 0;
+    for (int i = 0; i < sides.length; i++) {
+      sides[i] = coveredSide(model.quads.get(i));
+      if (sides[i] >= 0) {
+        found |= 1 << sides[i];
+      }
+    }
+    if (found != 0b111111) {
+      return model;
+    }
+    Baked result = new Baked();
+    result.approximated = model.approximated;
+    for (int i = 0; i < sides.length; i++) {
+      Quad quad = model.quads.get(i);
+      Texture texture = model.textures.get(i);
+      result.add(quad, sides[i] >= 0 ? ContextTexture.culled(texture, quad) : texture, model.tints.get(i));
+    }
+    return result;
+  }
+
+  /** @return The side of the block that the quad is on and that it covers completely, or -1 */
+  private static int coveredSide(Quad quad) {
+    double[][] bounds = bounds(quad);
+    double[] normal = {quad.n.x, quad.n.y, quad.n.z};
+    int side = -1;
+    for (int axis = 0; axis < 3; axis++) {
+      double min = bounds[0][axis];
+      double max = bounds[1][axis];
+      if (max - min < 1e-6) {
+        double outside = normal[axis] < 0 ? 0 : 1;
+        if (side >= 0 || Math.abs(min - outside) > 1e-6 || Math.abs(normal[axis]) < 0.999) {
+          return -1;
+        }
+        side = axis * 2 + (int) outside;
+      } else if (Math.abs(min) > 1e-6 || Math.abs(max - 1) > 1e-6) {
+        return -1;
+      }
+    }
+    return side;
+  }
+
+  private record Look(ModelCells cells, List<Integer> numbers) {
+  }
+
+  /**
+   * @param looks What the textures that depend on the surroundings of the block show, see {@link Looks#read}
+   */
+  static ModelCells withLooks(ModelCells cells, int[] looks) {
+    return ModBaker.looks.computeIfAbsent(new Look(cells, Arrays.stream(looks).boxed().toList()), k -> cells.withLooks(looks));
   }
 
   /**
@@ -156,30 +247,31 @@ public final class ModBaker {
     ModelData model = ModModels.get(ref.model);
     if (model == null) {
       baked.problem = ": model " + ref.model + " not found";
-      baked.approximated = true;
-      addCube(baked, ModTextures.MISSING);
+      addPlaceholder(baked, ModTextures.MISSING);
       return baked;
     }
-    bakeModel(baked, model, tintHint, ref);
-    if (baked.quads.isEmpty() && !model.empty && !model.hasGeometry()) {
+    bakeModel(baked, model, null, tintHint, ref);
+    baked.translucent = model.isTranslucent();
+    if (model.unsupportedLoader != null) {
+      // Loaders of single mods. There are too many to know them all, and new ones all the time.
+      baked.approximated = true;
+      baked.problem = ": the shape is made by the code of a mod (" + model.unsupportedLoader + "), drawing "
+        + (baked.quads.isEmpty() ? "a cube" : "what is in its file");
+    }
+    if (baked.quads.isEmpty() && !model.empty && (model.unsupportedLoader != null || !model.hasGeometry())) {
       if (model.unsupportedLoader == null && !model.builtinEntity && model.textures.isEmpty()) {
         // No elements and not even a particle texture (the model of air is just {}): the game
         // draws nothing for this block, so neither do we.
         return baked;
       }
-      // There is nothing to draw: the model is made by code (chests, signs, ...) or by a loader
-      // from another mod. Show a cube with the texture of the block so it does not vanish.
-      Texture particle = particleTexture(model);
-      if (model.unsupportedLoader != null) {
-        baked.problem = ": model loader " + model.unsupportedLoader
-          + " is not supported, drawing a cube instead";
-      } else if (model.builtinEntity) {
+      // There is nothing to draw: the model is made by code (chests, signs, ...). Show a cube with the
+      // texture of the block so it does not vanish.
+      if (model.builtinEntity) {
         baked.problem = " is drawn by the game's code, drawing a cube instead";
-      } else {
+      } else if (model.unsupportedLoader == null) {
         baked.problem = ": model " + ref.model + " has no geometry";
       }
-      baked.approximated = true;
-      addCube(baked, particle);
+      addPlaceholder(baked, placeholderTexture(model));
     }
     return baked;
   }
@@ -192,6 +284,43 @@ public final class ModBaker {
     return ModTextures.get(ResourceLocation.parse(particle));
   }
 
+  /** @return The texture that says best what a block is, if its shape is not known */
+  private static Texture placeholderTexture(ModelData model) {
+    Texture particle = particleTexture(model);
+    if (particle != ModTextures.MISSING) {
+      return particle;
+    }
+    List<ResourceLocation> names = new ArrayList<>();
+    for (String variable : model.textures.keySet()) {
+      String name = model.resolveTexture("#" + variable);
+      if (name != null && !name.isEmpty()) {
+        names.add(ResourceLocation.parse(name));
+      }
+    }
+    names.addAll(model.otherTextures);
+    ResourceLocation sameName = ModAssets.findTexture(model.location);
+    if (sameName != null) {
+      names.add(sameName);
+    }
+    Texture transparent = ModTextures.MISSING;
+    for (ResourceLocation name : names) {
+      Texture texture = ModTextures.get(name);
+      if (texture != ModTextures.MISSING && ModTextures.isOpaque(texture)) {
+        return texture;
+      }
+      if (transparent == ModTextures.MISSING) {
+        transparent = texture;
+      }
+    }
+    return transparent;
+  }
+
+  private static void addPlaceholder(Baked baked, Texture texture) {
+    baked.approximated = true;
+    baked.placeholder = true;
+    addCube(baked, texture);
+  }
+
   private static void addCube(Baked baked, Texture texture) {
     for (Quad quad : QuadModel.FULL_BLOCK_QUADS) {
       baked.add(quad, texture, Tint.NONE);
@@ -199,17 +328,75 @@ public final class ModBaker {
     baked.fullOpaqueCube = ModTextures.isOpaque(texture);
   }
 
-  private static void bakeModel(Baked baked, ModelData model, String tintHint,
+  /**
+   * @param around The model that this one is a part of, if textures that are missing here can be there
+   */
+  private static void bakeModel(Baked baked, ModelData model, ModelData around, String tintHint,
       ModBlockStates.ModelRef ref) {
     for (ModelData.Element element : model.elements) {
-      bakeElement(baked, model, element, tintHint, ref);
+      bakeElement(baked, model, around, element, tintHint, ref);
     }
     for (ModelData child : model.children) {
-      bakeModel(baked, child, tintHint, ref);
+      if (model.unsupportedLoader == null) {
+        bakeModel(baked, child, null, tintHint, ref);
+        continue;
+      }
+      // Some mods draw all models of a file together, others choose one of them (for a table that has a table
+      // next to it, for example). So don't draw a model where another one is already.
+      Baked part = new Baked();
+      bakeModel(part, child, model, tintHint, ref);
+      if (!part.textures.contains(ModTextures.MISSING) && !isInstead(part, baked)) {
+        baked.addAll(part);
+      }
     }
   }
 
-  private static void bakeElement(Baked baked, ModelData model, ModelData.Element element,
+  /** @return True if the parts have solid surfaces at the same places, so the game does not draw both of them */
+  private static boolean isInstead(Baked part, Baked other) {
+    for (int i = 0; i < part.quads.size(); i++) {
+      if (ModTextures.isOpaque(part.textures.get(i))) {
+        for (Quad quad : other.quads) {
+          if (coincide(part.quads.get(i), quad)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /** @return The smallest and the largest coordinates of a quad */
+  private static double[][] bounds(Quad quad) {
+    double[] origin = {quad.o.x, quad.o.y, quad.o.z};
+    double[] xv = {quad.xv.x, quad.xv.y, quad.xv.z};
+    double[] yv = {quad.yv.x, quad.yv.y, quad.yv.z};
+    double[][] bounds = new double[2][3];
+    for (int axis = 0; axis < 3; axis++) {
+      bounds[0][axis] = origin[axis] + Math.min(0, xv[axis]) + Math.min(0, yv[axis]);
+      bounds[1][axis] = origin[axis] + Math.max(0, xv[axis]) + Math.max(0, yv[axis]);
+    }
+    return bounds;
+  }
+
+  /** @return True if both quads look in the same direction and cover a common area of the same plane */
+  private static boolean coincide(Quad a, Quad b) {
+    if (a.n.dot(b.n) < 0.999 || Math.abs(a.n.dot(a.o) - a.n.dot(b.o)) > 1e-3) {
+      return false;
+    }
+    double[][] boundsA = bounds(a);
+    double[][] boundsB = bounds(b);
+    int common = 0;
+    for (int axis = 0; axis < 3; axis++) {
+      double size = Math.min(boundsA[1][axis], boundsB[1][axis]) - Math.max(boundsA[0][axis], boundsB[0][axis]);
+      if (size < -1e-3) {
+        return false;
+      }
+      common += size > 1 / 32.0 ? 1 : 0;
+    }
+    return common >= 2;
+  }
+
+  private static void bakeElement(Baked baked, ModelData model, ModelData around, ModelData.Element element,
       String tintHint, ModBlockStates.ModelRef ref) {
     int faces = 0;
     boolean opaqueFaces = true;
@@ -219,12 +406,22 @@ public final class ModBaker {
         continue;
       }
       String textureName = model.resolveTexture(face.texture);
+      if (textureName == null && around != null) {
+        textureName = around.resolveTexture(face.texture);
+      }
+      ModTextures.Connected connected = null;
       Texture texture;
       if (textureName == null || textureName.isEmpty()) {
         ModModels.warnOnce("Model " + model.location + ": unresolved texture " + face.texture);
         texture = ModTextures.MISSING;
       } else {
-        texture = ModTextures.get(ResourceLocation.parse(textureName));
+        ResourceLocation location = ResourceLocation.parse(textureName);
+        texture = ModTextures.get(location);
+        connected = connectedTexture(model, face, location);
+      }
+      if (texture == ModTextures.MISSING) {
+        // Mods can make textures while the game runs, there is no file for those.
+        texture = particleTexture(model);
       }
 
       Quad quad = bakeFace(element, direction, face.uv, face.rotation, ref.x, ref.y, ref.uvlock);
@@ -232,6 +429,9 @@ public final class ModBaker {
         continue;
       }
       faces++;
+      if (connected != null && !connected.rule().equals(ConnectionRule.NEVER)) {
+        texture = ContextTexture.connected(connected.tiles(), connected.rule(), quad);
+      }
       opaqueFaces &= ModTextures.isOpaque(texture);
 
       baked.add(shared(quad), texture, tintFor(tintHint, textureName, face));
@@ -239,6 +439,17 @@ public final class ModBaker {
     if (element.isFullCube() && faces == 6 && opaqueFaces) {
       baked.fullOpaqueCube = true;
     }
+  }
+
+  /** @return The tiles for a face and where it goes on, null if its texture has only one tile */
+  private static ModTextures.Connected connectedTexture(ModelData model, ModelData.Face face,
+      ResourceLocation texture) {
+    ConnectionRule rule = model.connectionRule(face);
+    ModTextures.Connected connected = ModTextures.connected(texture);
+    if (connected == null || (rule == null && connected.rule() != null)) {
+      return connected;
+    }
+    return new ModTextures.Connected(connected.tiles(), rule != null ? rule : ConnectionRule.SAME_STATE);
   }
 
   /**

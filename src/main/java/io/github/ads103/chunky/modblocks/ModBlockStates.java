@@ -112,6 +112,12 @@ public final class ModBlockStates {
   public static final class Definition {
     private final List<Variant> variants = new ArrayList<>();
     private final List<Part> parts = new ArrayList<>();
+    private AthenaModel athena = null;
+
+    /** @return The model that is used instead of the others, or null */
+    AthenaModel athena() {
+      return athena;
+    }
 
     /**
      * Select the models for a block state.
@@ -140,7 +146,7 @@ public final class ModBlockStates {
     }
 
     public boolean isEmpty() {
-      return variants.isEmpty() && parts.isEmpty();
+      return variants.isEmpty() && parts.isEmpty() && athena == null;
     }
   }
 
@@ -179,6 +185,7 @@ public final class ModBlockStates {
         }
       }
     }
+    definition.athena = AthenaModel.parse(json);
     return definition;
   }
 

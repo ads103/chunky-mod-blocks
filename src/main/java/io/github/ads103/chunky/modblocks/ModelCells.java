@@ -27,8 +27,11 @@ import se.llbit.math.Vector4;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -64,11 +67,24 @@ final class ModelCells {
   private final ModBaker.Baked own;
   private final Map<Offset, ModBaker.Baked> outside;
   private final ModBlock.Model model;
+  private final List<ContextTexture> contextTextures;
 
   private ModelCells(ModBaker.Baked own, Map<Offset, ModBaker.Baked> outside) {
     this.own = own;
     this.outside = Collections.unmodifiableMap(outside);
     this.model = new ModBlock.Model(own);
+    Set<ContextTexture> found = new LinkedHashSet<>();
+    collectContextTextures(own, found);
+    this.outside.values().forEach(part -> collectContextTextures(part, found));
+    this.contextTextures = found.isEmpty() ? Collections.emptyList() : new ArrayList<>(found);
+  }
+
+  private static void collectContextTextures(ModBaker.Baked quads, Set<ContextTexture> found) {
+    for (Texture texture : quads.textures) {
+      if (texture instanceof ContextTexture) {
+        found.add((ContextTexture) texture);
+      }
+    }
   }
 
   /** @return What is in the cell of the block, in the order in which the game draws it */
@@ -84,6 +100,44 @@ final class ModelCells {
   /** @return The model for the cell of the block */
   ModBlock.Model model() {
     return model;
+  }
+
+  /** @return The textures that depend on the surroundings of the block, always in the same order */
+  List<ContextTexture> contextTextures() {
+    return contextTextures;
+  }
+
+  /**
+   * @param looks What each of the {@link #contextTextures()} shows
+   * @return The same quads with these textures
+   */
+  ModelCells withLooks(int[] looks) {
+    if (looks.length != contextTextures.size()) {
+      return this; // the mod has another model for the block now
+    }
+    Map<Texture, Texture> textures = new IdentityHashMap<>();
+    for (int i = 0; i < looks.length; i++) {
+      textures.put(contextTextures.get(i), contextTextures.get(i).texture(looks[i]));
+    }
+    Map<Offset, ModBaker.Baked> outside = new TreeMap<>();
+    this.outside.forEach((offset, part) -> outside.put(offset, replaceTextures(part, textures)));
+    return new ModelCells(replaceTextures(own, textures), outside);
+  }
+
+  private static ModBaker.Baked replaceTextures(ModBaker.Baked quads, Map<Texture, Texture> textures) {
+    ModBaker.Baked result = new ModBaker.Baked();
+    result.fullOpaqueCube = quads.fullOpaqueCube;
+    result.approximated = quads.approximated;
+    for (int i = 0; i < quads.quads.size(); i++) {
+      Texture texture = quads.textures.get(i);
+      if (texture instanceof ContextTexture) {
+        texture = textures.get(texture);
+      }
+      if (texture != null) {
+        result.add(quads.quads.get(i), texture, quads.tints.get(i));
+      }
+    }
+    return result;
   }
 
   private record Moved(double distance, Quad quad, Texture texture, Tint tint) {

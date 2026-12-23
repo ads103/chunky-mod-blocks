@@ -22,14 +22,9 @@ import se.llbit.chunky.block.Block;
 import se.llbit.chunky.block.BlockSpec;
 import se.llbit.chunky.block.minecraft.Air;
 import se.llbit.chunky.chunk.BlockPalette;
-import se.llbit.chunky.entity.Entity;
 import se.llbit.chunky.world.Material;
-import se.llbit.json.JsonValue;
 import se.llbit.log.Log;
 import se.llbit.math.Octree;
-import se.llbit.math.Vector3;
-import se.llbit.math.Vector3i;
-import se.llbit.math.primitive.Primitive;
 import se.llbit.nbt.CompoundTag;
 import se.llbit.nbt.IntTag;
 import se.llbit.nbt.ListTag;
@@ -39,8 +34,6 @@ import se.llbit.nbt.StringTag;
 import se.llbit.nbt.Tag;
 
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -53,8 +46,7 @@ import java.util.Map;
  * higher than one block.
  *
  * <p>A ray only looks at the block of the cell that it is in. So when all blocks of a scene are in place,
- * the cells that a block reaches into get a new block: what was there, together with the part. This is
- * done at the end of loading, because only then it is known what is next to a block.
+ * the cells that a block reaches into get a new block: what was there, together with the part.
  *
  * <p>The new block has a tag like all blocks do: the tag of what was there, with an extra entry that lists
  * the parts. Chunky saves the tags with the scene, so {@link ModBlockProvider} can make the block again
@@ -69,9 +61,6 @@ final class Overhang {
    * only here so that a strange world can't use up the memory.
    */
   private static final int MAX_COMBINATIONS = 30_000;
-
-  private record Placed(ModBlock block, int x, int y, int z) {
-  }
 
   private record Cell(int x, int y, int z) {
   }
@@ -89,74 +78,24 @@ final class Overhang {
   }
 
   private final ModBlockProvider provider;
-  private List<Placed> placed = new ArrayList<>();
 
   Overhang(ModBlockProvider provider) {
     this.provider = provider;
   }
 
-  /** Remember where a block is that reaches into other cells. */
-  synchronized void add(ModBlock block, Vector3 position) {
-    placed.add(new Placed(block, (int) Math.round(position.x), (int) Math.round(position.y),
-      (int) Math.round(position.z)));
-  }
-
   /**
-   * An entity that draws nothing. Chunky calls it when all blocks are in place, and at least one is needed
-   * for that.
+   * Put the parts of blocks into the cells next to them.
+   *
+   * @param blocks With positions in the octree
    */
-  Entity trigger(Vector3 position) {
-    return new Trigger(position, this);
-  }
-
-  private static final class Trigger extends Entity {
-    private final Overhang overhang;
-
-    Trigger(Vector3 position, Overhang overhang) {
-      super(position);
-      this.overhang = overhang;
-    }
-
-    @Override
-    public Collection<Primitive> primitives(Vector3 offset) {
-      return Collections.emptyList();
-    }
-
-    @Override
-    public void loadDataFromOctree(Octree octree, BlockPalette palette, Vector3i origin) {
-      overhang.place(octree, palette, origin);
-    }
-
-    @Override
-    public JsonValue toJson() {
-      // Not saved. The parts are saved as blocks.
-      return null;
-    }
-  }
-
-  /** Put the parts of all blocks that were added into the cells next to them. */
-  synchronized void place(Octree octree, BlockPalette palette, Vector3i origin) {
-    if (placed.isEmpty()) {
-      return;
-    }
-    List<Placed> blocks = placed;
-    placed = new ArrayList<>();
-
+  void place(List<Placements.Placed> blocks, Octree octree, BlockPalette palette) {
     int size = 1 << octree.getDepth();
     Map<ModBlock, List<Part>> partsOf = new IdentityHashMap<>();
     Map<Look, List<Part>> looks = new HashMap<>();
     Map<Cell, List<Part>> cells = new LinkedHashMap<>();
-    for (Placed block : blocks) {
-      int x = block.x - origin.x;
-      int y = block.y - origin.y;
-      int z = block.z - origin.z;
-      if (octree.getBlock(x, y, z, palette) != block.block) {
-        // Each scene has its own blocks, so this one is left over from loading that was interrupted. Or
-        // it is completely enclosed.
-        continue;
-      }
-      for (Part part : partsOf.computeIfAbsent(block.block, b -> parts(b, looks))) {
-        Cell cell = new Cell(x + part.offset.x(), y + part.offset.y(), z + part.offset.z());
+    for (Placements.Placed block : blocks) {
+      for (Part part : partsOf.computeIfAbsent(block.block(), b -> parts(b, looks))) {
+        Cell cell = new Cell(block.x() + part.offset.x(), block.y() + part.offset.y(), block.z() + part.offset.z());
         if (cell.x >= 0 && cell.y >= 0 && cell.z >= 0 && cell.x < size && cell.y < size && cell.z < size) {
           cells.computeIfAbsent(cell, c -> new ArrayList<>(2)).add(part);
         }
@@ -241,7 +180,8 @@ final class Overhang {
     return palette.put(tag);
   }
 
-  private static void addEntries(CompoundTag tag, Tag from) {
+  /** Copy the entries that say which block it is. */
+  static void addEntries(CompoundTag tag, Tag from) {
     if (from instanceof StringTag) {
       // Since 26.3 a block without properties can be just its name.
       tag.add("Name", (StringTag) from);
@@ -313,7 +253,7 @@ final class Overhang {
       && a.subSurfaceScattering == b.subSurfaceScattering;
   }
 
-  private static void copyMaterial(Material from, Material to) {
+  static void copyMaterial(Material from, Material to) {
     to.emittance = from.emittance;
     to.specular = from.specular;
     to.roughness = from.roughness;

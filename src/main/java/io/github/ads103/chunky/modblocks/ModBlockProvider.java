@@ -19,17 +19,14 @@ package io.github.ads103.chunky.modblocks;
 
 import se.llbit.chunky.block.Block;
 import se.llbit.chunky.block.BlockProvider;
-import se.llbit.chunky.block.BlockSpec;
 import se.llbit.chunky.entity.Entity;
 import se.llbit.log.Log;
 import se.llbit.math.Vector3;
-import se.llbit.nbt.NamedTag;
 import se.llbit.nbt.Tag;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -43,7 +40,7 @@ import java.util.TreeMap;
 public class ModBlockProvider implements BlockProvider {
   private final ModContext context;
   private final boolean includeMinecraft;
-  private final Overhang overhang = new Overhang(this);
+  private final Placements placements = new Placements(this);
 
   public ModBlockProvider(ModContext context) {
     this(context, false);
@@ -68,7 +65,7 @@ public class ModBlockProvider implements BlockProvider {
       return null;
     }
     if (Overhang.hasParts(tag)) {
-      return forScene(overhang.combine(tag));
+      return forScene(placements.overhang().combine(tag));
     }
     String namespace = name.substring(0, colon);
     if (namespace.equals(ResourceLocation.DEFAULT_NAMESPACE) && !includeMinecraft) {
@@ -90,18 +87,15 @@ public class ModBlockProvider implements BlockProvider {
       return null;
     }
 
-    Map<String, String> properties = readProperties(tag);
-    List<ModBlockStates.ModelRef> models = definition.select(properties);
-
-    List<ModBaker.Baked> baked = new ArrayList<>(models.size());
-    for (ModBlockStates.ModelRef model : models) {
-      try {
-        baked.add(ModBaker.bake(name, model));
-      } catch (RuntimeException e) {
-        Log.warn("Could not load model " + model.model + " of block " + name, e);
-      }
+    Map<String, String> properties = WorldBlock.properties(tag);
+    // The game leaves this to the code of each block. Leaves have this property, and all their sides are drawn.
+    ModBaker.InnerSides innerSides = ModAssets.isGlass(name) ? ModBaker.InnerSides.HIDDEN
+      : properties.containsKey("persistent") ? ModBaker.InnerSides.DRAWN : ModBaker.InnerSides.HIDDEN_IF_TRANSLUCENT;
+    ModelCells cells = ModBaker.combine(bake(name, definition, properties), innerSides);
+    int[] looks = Looks.read(tag);
+    if (looks != null) {
+      cells = ModBaker.withLooks(cells, looks);
     }
-    ModelCells cells = ModBaker.combine(baked);
     if (cells.own().approximated) {
       ModModels.warnOnce("Block " + name + " is only approximated by a cube");
       if (context != null) {
@@ -123,6 +117,23 @@ public class ModBlockProvider implements BlockProvider {
       block.setLightLevel(light.level());
     }
     return forScene(block);
+  }
+
+  private static List<ModBaker.Baked> bake(String name, ModBlockStates.Definition definition,
+      Map<String, String> properties) {
+    if (definition.athena() != null) {
+      return Collections.singletonList(definition.athena().bake(properties));
+    }
+    List<ModBlockStates.ModelRef> models = definition.select(properties);
+    List<ModBaker.Baked> baked = new ArrayList<>(models.size());
+    for (ModBlockStates.ModelRef model : models) {
+      try {
+        baked.add(ModBaker.bake(name, model));
+      } catch (RuntimeException e) {
+        Log.warn("Could not load model " + model.model + " of block " + name, e);
+      }
+    }
+    return baked;
   }
 
   /** Name of a block state like the game writes it, but with the properties in alphabetical order. */
@@ -157,9 +168,9 @@ public class ModBlockProvider implements BlockProvider {
           light = null;
         }
       }
-      boolean overhangs = !block.cells().outside().isEmpty();
-      if (overhangs) {
-        overhang.add(block, position);
+      boolean unfinished = !block.cells().outside().isEmpty() || !block.cells().contextTextures().isEmpty();
+      if (unfinished) {
+        placements.add(block, position);
       } else if (light == null) {
         block.stopListening();
       }
@@ -168,7 +179,7 @@ public class ModBlockProvider implements BlockProvider {
       }
       first = false;
       forScene(block);
-      return overhangs ? Collections.singletonList(overhang.trigger(position)) : Collections.emptyList();
+      return unfinished ? Collections.singletonList(placements.trigger(position)) : Collections.emptyList();
     }
   }
 
@@ -178,14 +189,6 @@ public class ModBlockProvider implements BlockProvider {
       ModMaterials.register(block);
     }
     return block;
-  }
-
-  private static Map<String, String> readProperties(Tag tag) {
-    Map<String, String> properties = new LinkedHashMap<>();
-    for (NamedTag property : BlockSpec.getPropertiesTag(tag).asCompound()) {
-      properties.put(property.name, property.tag.stringValue(""));
-    }
-    return properties;
   }
 
   @Override
