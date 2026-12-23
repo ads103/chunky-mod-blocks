@@ -35,7 +35,11 @@ public final class ModBlocksUi {
     chunky.setRenderControlsTabTransformer(tabs -> {
       // Call the previous transformer first so other plugins keep working.
       List<RenderControlsTab> transformed = new ArrayList<>(previous.apply(tabs));
-      transformed.add(new ModBlocksTab(chunky, context, MaterialsList.find(transformed)));
+      MaterialsList materials = MaterialsList.find(transformed);
+      if (materials != null) {
+        materials.listen();
+      }
+      transformed.add(new ModBlocksTab(chunky, context));
       return transformed;
     });
   }

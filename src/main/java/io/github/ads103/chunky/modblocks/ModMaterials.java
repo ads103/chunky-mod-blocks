@@ -36,6 +36,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ModMaterials {
   private static final Set<String> names = ConcurrentHashMap.newKeySet();
+  private static volatile Runnable onNewName = () -> {
+  };
 
   private ModMaterials() {
   }
@@ -53,10 +55,19 @@ public final class ModMaterials {
       blocks = new Blocks();
       MaterialStore.collections.put(block.name, blocks);
       names.add(block.name);
+      onNewName.run();
     }
     if (blocks instanceof Blocks) {
       blocks.add(block);
     }
+  }
+
+  /**
+   * @param listener Called for every new name, by the thread that loads the scene. This happens for blocks that are loaded
+   *     from a world and for those of a saved scene, Chunky only tells its tabs about the first case.
+   */
+  public static void onNewName(Runnable listener) {
+    onNewName = listener;
   }
 
   /** @return The names of the blocks that have material settings because of this plugin */

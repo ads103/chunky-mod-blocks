@@ -51,6 +51,22 @@ public class ModMaterialsTest {
   }
 
   @Test
+  public void theListOfTheMaterialsTabHearsAboutNewNames() {
+    int[] calls = {0};
+    ModMaterials.onNewName(() -> calls[0]++);
+    try {
+      ModMaterials.register(block("materials:new"));
+      ModMaterials.register(block("materials:new"));
+      assertEquals(1, calls[0]);
+      ModMaterials.register(block("materials:new_too"));
+      assertEquals(2, calls[0]);
+    } finally {
+      ModMaterials.onNewName(() -> {
+      });
+    }
+  }
+
+  @Test
   public void blocksThatChunkyKnowsAreLeftToIt() {
     MaterialStore.blockIds.add("materials:known");
     ModMaterials.register(block("materials:known"));

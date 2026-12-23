@@ -59,7 +59,6 @@ public class ModBlocksTab implements RenderControlsTab {
 
   private final Chunky chunky;
   private final ModContext context;
-  private final MaterialsList materials;
 
   private final ScrollPane root = new ScrollPane();
   private final CheckBox autoDetect = new CheckBox("Find the mods next to the world");
@@ -77,11 +76,9 @@ public class ModBlocksTab implements RenderControlsTab {
   private boolean updating = false;
   private File lastDirectory = null;
 
-  /** @param materials The list of the Materials tab, may be null */
-  ModBlocksTab(Chunky chunky, ModContext context, MaterialsList materials) {
+  ModBlocksTab(Chunky chunky, ModContext context) {
     this.chunky = chunky;
     this.context = context;
-    this.materials = materials;
 
     Label title = new Label("Mod blocks");
     title.setStyle("-fx-font-weight: bold;");
@@ -164,15 +161,7 @@ public class ModBlocksTab implements RenderControlsTab {
 
   @Override
   public void onChunksLoaded() {
-    Platform.runLater(this::refreshBlocks);
-  }
-
-  /** Show what is known since the blocks of the scene were loaded. */
-  private void refreshBlocks() {
-    refreshProblems();
-    if (materials != null) {
-      materials.update();
-    }
+    Platform.runLater(this::refreshProblems);
   }
 
   /** Show the settings that apply to the scene. */
@@ -203,7 +192,7 @@ public class ModBlocksTab implements RenderControlsTab {
         .collect(Collectors.joining(", ")));
     }
     refreshStatus();
-    refreshBlocks();
+    refreshProblems();
   }
 
   /** Work out how many mods are used. Reading the jars takes a moment, so that is not done here. */

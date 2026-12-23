@@ -18,6 +18,7 @@
 package io.github.ads103.chunky.modblocks.ui;
 
 import io.github.ads103.chunky.modblocks.ModMaterials;
+import javafx.application.Platform;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.TransformationList;
 import javafx.scene.Node;
@@ -31,6 +32,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Adds the blocks of mods to the list in the Materials tab of Chunky. The tab makes the list when it is
@@ -38,6 +40,7 @@ import java.util.Set;
  */
 final class MaterialsList {
   private final ObservableList<String> materials;
+  private final AtomicBoolean updating = new AtomicBoolean();
 
   private MaterialsList(ObservableList<String> materials) {
     this.materials = materials;
@@ -79,8 +82,22 @@ final class MaterialsList {
     return null;
   }
 
+  /** Add the blocks of every scene that is loaded from now on. */
+  void listen() {
+    ModMaterials.onNewName(() -> {
+      // There can be thousands of new names, so all that are there when the user interface has time are added at once.
+      if (updating.compareAndSet(false, true)) {
+        Platform.runLater(() -> {
+          updating.set(false);
+          update();
+        });
+      }
+    });
+    update();
+  }
+
   /** Add the blocks that were found since the last time. */
-  void update() {
+  private void update() {
     Set<String> known = new HashSet<>(materials);
     List<String> missing = new ArrayList<>();
     for (String name : ModMaterials.names()) {
