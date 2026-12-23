@@ -39,7 +39,7 @@ public class ModBlock extends AbstractModelBlock {
   /** Is told where the blocks of a scene are while Chunky loads them. */
   interface PlacementListener {
     /**
-     * Called each time Chunky puts the block into the scene.
+     * Called each time Chunky puts the block into the scene, until {@link ModBlock#stopListening()}.
      *
      * @param position Position in the world
      * @return Entities to add to the scene
@@ -51,7 +51,7 @@ public class ModBlock extends AbstractModelBlock {
   private final boolean approximated;
   private final ModelCells cells;
   private final Tag tag;
-  private final PlacementListener listener;
+  private PlacementListener listener;
 
   /**
    * @param tag      The tag of the block in the world. May be null if the block is not placed.
@@ -116,6 +116,17 @@ public class ModBlock extends AbstractModelBlock {
   @Override
   public boolean isReplacedByEntities() {
     return false;
+  }
+
+  /** @param level Light that the block gives off in the game, from 0 to 15 */
+  void setLightLevel(int level) {
+    // Like the light sources of the game that Chunky knows.
+    emittance = level / 15f;
+  }
+
+  /** The listener has seen enough of this block. */
+  void stopListening() {
+    listener = null;
   }
 
   /**

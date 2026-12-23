@@ -28,12 +28,12 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Where the plugin looks for mods. This is stored as JSON in two places: with the scene (as
+ * Where the plugin looks for mods, and how it draws them. This is stored as JSON in two places: with the scene (as
  * additional data of the scene, so it is saved in the scene file) and in the settings of Chunky as
  * the default for scenes that have no setting of their own.
  *
  * <pre>
- * "modBlocks": { "autoDetect": true, "paths": ["/home/me/mods", "/home/me/extra/mod.jar"] }
+ * "modBlocks": { "autoDetect": true, "paths": ["/home/me/mods", "/home/me/extra/mod.jar"], "light": true }
  * </pre>
  */
 public final class ModBlocksConfig {
@@ -42,10 +42,16 @@ public final class ModBlocksConfig {
 
   private final boolean autoDetect;
   private final List<String> paths;
+  private final boolean light;
 
   public ModBlocksConfig(boolean autoDetect, List<String> paths) {
+    this(autoDetect, paths, true);
+  }
+
+  public ModBlocksConfig(boolean autoDetect, List<String> paths, boolean light) {
     this.autoDetect = autoDetect;
     this.paths = Collections.unmodifiableList(new ArrayList<>(paths));
+    this.light = light;
   }
 
   /** Find mods next to the world and use no other mods. */
@@ -75,7 +81,7 @@ public final class ModBlocksConfig {
         }
       }
     }
-    return new ModBlocksConfig(autoDetect, paths);
+    return new ModBlocksConfig(autoDetect, paths, object.get("light").asBoolean(true));
   }
 
   public JsonObject toJson() {
@@ -86,6 +92,7 @@ public final class ModBlocksConfig {
       array.add(path);
     }
     object.add("paths", array);
+    object.add("light", Json.of(light));
     return object;
   }
 
@@ -99,12 +106,21 @@ public final class ModBlocksConfig {
     return paths;
   }
 
+  /** @return True if blocks give off as much light as they do in the world. */
+  public boolean light() {
+    return light;
+  }
+
   public ModBlocksConfig withAutoDetect(boolean autoDetect) {
-    return new ModBlocksConfig(autoDetect, paths);
+    return new ModBlocksConfig(autoDetect, paths, light);
   }
 
   public ModBlocksConfig withPaths(List<String> paths) {
-    return new ModBlocksConfig(autoDetect, paths);
+    return new ModBlocksConfig(autoDetect, paths, light);
+  }
+
+  public ModBlocksConfig withLight(boolean light) {
+    return new ModBlocksConfig(autoDetect, paths, light);
   }
 
   @Override
@@ -116,16 +132,16 @@ public final class ModBlocksConfig {
       return false;
     }
     ModBlocksConfig other = (ModBlocksConfig) o;
-    return autoDetect == other.autoDetect && paths.equals(other.paths);
+    return autoDetect == other.autoDetect && light == other.light && paths.equals(other.paths);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(autoDetect, paths);
+    return Objects.hash(autoDetect, paths, light);
   }
 
   @Override
   public String toString() {
-    return "ModBlocksConfig{autoDetect=" + autoDetect + ", paths=" + paths + "}";
+    return "ModBlocksConfig{autoDetect=" + autoDetect + ", paths=" + paths + ", light=" + light + "}";
   }
 }

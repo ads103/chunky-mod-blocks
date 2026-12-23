@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Provides the blocks of mods, drawn with the block state files and models of the mod.
@@ -67,7 +68,7 @@ public class ModBlockProvider implements BlockProvider {
       return null;
     }
     if (Overhang.hasParts(tag)) {
-      return overhang.combine(tag);
+      return forScene(overhang.combine(tag));
     }
     String namespace = name.substring(0, colon);
     if (namespace.equals(ResourceLocation.DEFAULT_NAMESPACE) && !includeMinecraft) {
@@ -116,23 +117,67 @@ public class ModBlockProvider implements BlockProvider {
       description.append(property.getKey()).append("=").append(property.getValue());
     }
     // Every block state gets its own block because blocks can be changed afterwards (waterlogging).
-    return new ModBlock(name, cells, description.toString(), tag,
-      cells.outside().isEmpty() ? null : new Placement());
+    LightLevels.Guess light = context == null ? null : context.lightOf(stateName(name, properties));
+    ModBlock block = new ModBlock(name, cells, description.toString(), tag, new Placement(light));
+    if (light != null) {
+      block.setLightLevel(light.level());
+    }
+    return forScene(block);
+  }
+
+  /** Name of a block state like the game writes it, but with the properties in alphabetical order. */
+  static String stateName(String name, Map<String, String> properties) {
+    if (properties.isEmpty()) {
+      return name;
+    }
+    StringBuilder state = new StringBuilder(name);
+    char separator = '[';
+    for (Map.Entry<String, String> property : new TreeMap<>(properties).entrySet()) {
+      state.append(separator).append(property.getKey()).append('=').append(property.getValue());
+      separator = ',';
+    }
+    return state.append(']').toString();
   }
 
   /** Follows one block state while the chunks of a scene are loaded. */
   private final class Placement implements ModBlock.PlacementListener {
+    private LightLevels.Guess light;
     private boolean first = true;
+
+    Placement(LightLevels.Guess light) {
+      this.light = light;
+    }
 
     @Override
     public Collection<Entity> onPlaced(ModBlock block, Vector3 position) {
-      overhang.add(block, position);
+      if (light != null) {
+        boolean sure = light.look(position);
+        block.setLightLevel(light.level());
+        if (sure) {
+          light = null;
+        }
+      }
+      boolean overhangs = !block.cells().outside().isEmpty();
+      if (overhangs) {
+        overhang.add(block, position);
+      } else if (light == null) {
+        block.stopListening();
+      }
       if (!first) {
         return Collections.emptyList();
       }
       first = false;
-      return Collections.singletonList(overhang.trigger(position));
+      forScene(block);
+      return overhangs ? Collections.singletonList(overhang.trigger(position)) : Collections.emptyList();
     }
+  }
+
+  /** Blocks are also made for the map. Those of the scene get material settings. */
+  private Block forScene(Block block) {
+    if (block instanceof ModBlock && context != null && context.isLoadingScene()) {
+      ModMaterials.register(block);
+    }
+    return block;
   }
 
   private static Map<String, String> readProperties(Tag tag) {

@@ -59,11 +59,13 @@ public class ModBlocksTab implements RenderControlsTab {
 
   private final Chunky chunky;
   private final ModContext context;
+  private final MaterialsList materials;
 
   private final ScrollPane root = new ScrollPane();
   private final CheckBox autoDetect = new CheckBox("Find the mods next to the world");
   private final Label detected = new Label();
   private final ListView<String> paths = new ListView<>();
+  private final CheckBox light = new CheckBox("Blocks give off as much light as in the world");
   private final Label origin = new Label();
   private final Label status = new Label();
   private final Label saved = new Label();
@@ -75,9 +77,11 @@ public class ModBlocksTab implements RenderControlsTab {
   private boolean updating = false;
   private File lastDirectory = null;
 
-  public ModBlocksTab(Chunky chunky, ModContext context) {
+  /** @param materials The list of the Materials tab, may be null */
+  ModBlocksTab(Chunky chunky, ModContext context, MaterialsList materials) {
     this.chunky = chunky;
     this.context = context;
+    this.materials = materials;
 
     Label title = new Label("Mod blocks");
     title.setStyle("-fx-font-weight: bold;");
@@ -103,6 +107,8 @@ public class ModBlocksTab implements RenderControlsTab {
     remove.setOnAction(e -> removeSelected());
     HBox pathButtons = new HBox(8, addFolder, addJars, remove);
 
+    light.setOnAction(e -> commit());
+
     origin.setWrapText(true);
     Button saveDefault = new Button("Use these settings for new scenes");
     saveDefault.setOnAction(e -> saveDefault());
@@ -123,7 +129,7 @@ public class ModBlocksTab implements RenderControlsTab {
     problemsPane.setExpanded(false);
 
     VBox box = new VBox(8, title, explanation, autoDetect, detected, pathsLabel, paths,
-      pathButtons, origin, defaultRow, status, new HBox(8, reload), reloadHint, problemsPane);
+      pathButtons, light, origin, defaultRow, status, new HBox(8, reload), reloadHint, problemsPane);
     box.setPadding(new Insets(10));
     HBox.setHgrow(paths, Priority.ALWAYS);
 
@@ -158,7 +164,15 @@ public class ModBlocksTab implements RenderControlsTab {
 
   @Override
   public void onChunksLoaded() {
-    Platform.runLater(this::refreshProblems);
+    Platform.runLater(this::refreshBlocks);
+  }
+
+  /** Show what is known since the blocks of the scene were loaded. */
+  private void refreshBlocks() {
+    refreshProblems();
+    if (materials != null) {
+      materials.update();
+    }
   }
 
   /** Show the settings that apply to the scene. */
@@ -171,6 +185,7 @@ public class ModBlocksTab implements RenderControlsTab {
     try {
       autoDetect.setSelected(effective.config.autoDetect());
       paths.getItems().setAll(effective.config.paths());
+      light.setSelected(effective.config.light());
     } finally {
       updating = false;
     }
@@ -188,7 +203,7 @@ public class ModBlocksTab implements RenderControlsTab {
         .collect(Collectors.joining(", ")));
     }
     refreshStatus();
-    refreshProblems();
+    refreshBlocks();
   }
 
   /** Work out how many mods are used. Reading the jars takes a moment, so that is not done here. */
@@ -265,7 +280,8 @@ public class ModBlocksTab implements RenderControlsTab {
   }
 
   private ModBlocksConfig currentConfig() {
-    return new ModBlocksConfig(autoDetect.isSelected(), new ArrayList<>(paths.getItems()));
+    return new ModBlocksConfig(autoDetect.isSelected(), new ArrayList<>(paths.getItems()),
+      light.isSelected());
   }
 
   private void addFolder() {

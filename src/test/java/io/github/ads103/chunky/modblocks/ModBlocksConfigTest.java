@@ -62,6 +62,15 @@ public class ModBlocksConfigTest {
     ModBlocksConfig config = ModBlocksConfig.fromJson(new JsonObject());
     assertTrue(config.autoDetect());
     assertTrue(config.paths().isEmpty());
+    assertTrue(config.light());
+  }
+
+  @Test
+  public void lightCanBeTurnedOff() {
+    ModBlocksConfig config = ModBlocksConfig.defaults().withLight(false);
+    assertFalse(config.withAutoDetect(false).withPaths(Collections.singletonList("/x")).light());
+    assertEquals(config, ModBlocksConfig.fromJson(config.toJson()));
+    assertNotEquals(config, ModBlocksConfig.defaults());
   }
 
   @Test

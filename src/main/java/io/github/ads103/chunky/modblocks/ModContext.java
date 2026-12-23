@@ -117,6 +117,7 @@ public final class ModContext {
 
   private final Supplier<Scene> sceneSource;
   private final Supplier<List<File>> packSource;
+  private final LightLevels lightLevels;
   private final Object lock = new Object();
   private volatile Inputs applied = null;
   private volatile Effective effective = null;
@@ -133,6 +134,7 @@ public final class ModContext {
   ModContext(Supplier<Scene> sceneSource, Supplier<List<File>> packSource) {
     this.sceneSource = sceneSource;
     this.packSource = packSource;
+    this.lightLevels = new LightLevels(sceneSource);
   }
 
   /**
@@ -197,6 +199,21 @@ public final class ModContext {
   public void saveAsDefault(ModBlocksConfig config) {
     PersistentSettings.settings.set(ModBlocksConfig.KEY, config.toJson());
     PersistentSettings.save();
+  }
+
+  /**
+   * @param blockState Name of the block with its properties
+   * @return Finds out how much light the block gives off, null if that is turned off
+   */
+  LightLevels.Guess lightOf(String blockState) {
+    Effective current = effective;
+    return current != null && current.config.light() ? lightLevels.new Guess(blockState) : null;
+  }
+
+  /** @return True if this thread is loading the scene (and not, for example, the map) */
+  boolean isLoadingScene() {
+    Scene scene = sceneSource.get();
+    return scene != null && Thread.holdsLock(scene);
   }
 
   /** Remember that a block could not be drawn with its real model. */
